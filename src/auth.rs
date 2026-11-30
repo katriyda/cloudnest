@@ -91,6 +91,141 @@ pub(crate) async fn load_session(pool: &SqlitePool, token: &str) -> Result<Curre
     }))
 }
 
+pub const API_TOKEN_PREFIX: &str = "cnat_";
+pub const MAX_API_TOKENS: i64 = 20;
+
+#[derive(sqlx::FromRow)]
+pub struct ApiTokenRecord {
+    pub id: i64,
+    pub name: String,
+    pub prefix: String,
+    pub created_at: i64,
+    pub expires_at: Option<i64>,
+    pub last_used: Option<i64>,
+}
+
+pub fn token_hash(token: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(token.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+pub(crate) async fn load_bearer(pool: &SqlitePool, token: &str) -> Result<CurrentUser, AppError> {
+    if !token.starts_with(API_TOKEN_PREFIX) {
+        return Err(AppError::Unauthorized);
+    }
+    load_api_token(pool, token).await
+}
+
+#[derive(sqlx::FromRow)]
+struct BearerUserRow {
+    id: i64,
+    username: String,
+    role: String,
+    disabled: i64,
+    quota_bytes: i64,
+    expires_at: Option<i64>,
+    last_used: Option<i64>,
+}
+
+async fn load_api_token(pool: &SqlitePool, token: &str) -> Result<CurrentUser, AppError> {
+    let hash = token_hash(token);
+    let now = crate::util::now_ts();
+    let row: Option<BearerUserRow> = sqlx::query_as(
+        "SELECT u.id, u.username, u.role, u.disabled, u.quota_bytes, t.expires_at, t.last_used
+         FROM api_tokens t JOIN users u ON u.id = t.user_id
+         WHERE t.token_hash = ?",
+    )
+    .bind(&hash)
+    .fetch_optional(pool)
+    .await?;
+    let BearerUserRow {
+        id,
+        username,
+        role,
+        disabled,
+        quota_bytes,
+        expires_at,
+        last_used,
+    } = row.ok_or(AppError::Unauthorized)?;
+    if disabled != 0 || expires_at.is_some_and(|expires| expires <= now) {
+        return Err(AppError::Unauthorized);
+    }
+    if last_used.is_none_or(|seen| now - seen >= 60) {
+        sqlx::query("UPDATE api_tokens SET last_used = ? WHERE token_hash = ?")
+            .bind(now)
+            .bind(&hash)
+            .execute(pool)
+            .await?;
+    }
+    Ok(CurrentUser(SessionUser {
+        id,
+        username,
+        role: role.clone(),
+        is_admin: role == "admin",
+        quota_bytes,
+        csrf: String::new(),
+        session_token: String::new(),
+    }))
+}
+
+pub async fn create_api_token(
+    pool: &SqlitePool,
+    user_id: i64,
+    name: &str,
+    expires_at: Option<i64>,
+) -> Result<(String, i64), AppError> {
+    let raw = format!("{API_TOKEN_PREFIX}{}", random_token(32));
+    let prefix: String = raw.chars().take(API_TOKEN_PREFIX.len() + 6).collect();
+    let now = crate::util::now_ts();
+    let result = sqlx::query(
+        "INSERT INTO api_tokens (user_id, name, token_hash, token_prefix, created_at, expires_at)
+         SELECT ?, ?, ?, ?, ?, ?
+         WHERE (SELECT COUNT(*) FROM api_tokens
+                WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)) < ?",
+    )
+    .bind(user_id)
+    .bind(name)
+    .bind(token_hash(&raw))
+    .bind(&prefix)
+    .bind(now)
+    .bind(expires_at)
+    .bind(user_id)
+    .bind(now)
+    .bind(MAX_API_TOKENS)
+    .execute(pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::BadRequest(format!(
+            "最多保留 {MAX_API_TOKENS} 个有效令牌，请先吊销不用的"
+        )));
+    }
+    Ok((raw, result.last_insert_rowid()))
+}
+
+pub async fn list_api_tokens(
+    pool: &SqlitePool,
+    user_id: i64,
+) -> Result<Vec<ApiTokenRecord>, AppError> {
+    let rows: Vec<ApiTokenRecord> = sqlx::query_as(
+        "SELECT id, name, token_prefix AS prefix, created_at, expires_at, last_used
+         FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn revoke_api_token(pool: &SqlitePool, user_id: i64, id: i64) -> Result<bool, AppError> {
+    let result = sqlx::query("DELETE FROM api_tokens WHERE id = ? AND user_id = ?")
+        .bind(id)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 pub async fn create_session(
     pool: &SqlitePool,
     user_id: i64,

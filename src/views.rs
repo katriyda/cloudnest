@@ -262,6 +262,29 @@ pub struct AccountPage {
     pub user_file_count: i64,
 }
 
+pub struct AiTokenItem {
+    pub id: i64,
+    pub name: String,
+    pub prefix: String,
+    pub created_text: String,
+    pub expires_text: String,
+    pub last_used_text: String,
+}
+
+pub struct AiPage {
+    pub common: Common,
+    pub endpoint: String,
+    pub tokens: Vec<AiTokenItem>,
+    pub created_visible: bool,
+    pub created_name: String,
+    pub created_token: String,
+    pub created_expires_text: String,
+    pub prompt: String,
+    pub config_json: String,
+    pub command: String,
+    pub max_tokens: i64,
+}
+
 pub struct SettingsPage {
     pub common: Common,
     pub current_version: String,
@@ -464,6 +487,12 @@ pub struct AdminTemplate {
 #[template(path = "account.html")]
 pub struct AccountTemplate {
     pub page: AccountPage,
+}
+
+#[derive(Template)]
+#[template(path = "ai.html")]
+pub struct AiTemplate {
+    pub page: AiPage,
 }
 
 #[derive(Template)]

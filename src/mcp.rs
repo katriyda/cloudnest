@@ -131,7 +131,7 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
 
 async fn authenticate(state: &AppState, headers: &HeaderMap) -> Option<auth::SessionUser> {
     let token = bearer_token(headers)?;
-    match auth::load_session(&state.pool, &token).await {
+    match auth::load_bearer(&state.pool, &token).await {
         Ok(auth::CurrentUser(user)) => Some(user),
         Err(_) => None,
     }
@@ -140,7 +140,11 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> Option<auth::Ses
 fn unauthorized() -> Response {
     let mut response = json_body(
         StatusCode::UNAUTHORIZED,
-        rpc_error(&Value::Null, -32001, "需要 Bearer 访问令牌"),
+        rpc_error(
+            &Value::Null,
+            -32001,
+            "访问令牌无效或已过期：请到 /ai 页面生成新的令牌",
+        ),
     );
     response.headers_mut().insert(
         header::WWW_AUTHENTICATE,

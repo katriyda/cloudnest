@@ -307,6 +307,31 @@ async function run({ base, browser }) {
     await page.waitForTimeout(300);
     check('账户页显示操作提示', (await page.locator('.toast').textContent().catch(() => '')).includes('测试提示'));
 
+    section('AI 访问');
+    await page.goto(base + '/ai');
+    check('AI 访问入口在侧边栏', await page.locator('.nav-item:has-text("AI 访问")').count() === 1);
+    check('AI 页显示 MCP 端点', (await page.locator('#endpoint').textContent()).trim().endsWith('/mcp'));
+    await page.fill('form[action="/ai/create"] input[name=name]', 'e2e-token');
+    await page.selectOption('form[action="/ai/create"] select[name=expires]', '30');
+    await page.click('form[action="/ai/create"] button[type=submit]');
+    await page.waitForTimeout(800);
+    const newToken = (await page.locator('#new-token').textContent()).trim();
+    check('令牌一次性显示', newToken.startsWith('cnat_') && newToken.length === 69);
+    const promptText = await page.locator('.ai-snippet').first().textContent();
+    check('提示词包含令牌与请求头',
+      promptText.includes('Authorization: Bearer ' + newToken) && promptText.includes('/mcp'));
+    await page.click('a:has-text("我记下了")');
+    await page.waitForTimeout(500);
+    check('列表不再显示明文令牌',
+      await page.locator('code.cell:has-text("' + newToken.slice(0, 11) + '")').count() === 1 &&
+      (await page.locator('#new-token').count()) === 0);
+    await page.click('form[action="/ai/revoke"] button');
+    check('吊销前弹出确认框',
+      await page.evaluate(() => document.querySelector('#confirm-host')?.dataset.open) === 'true');
+    await page.click('#confirm-host .btn-primary');
+    await page.waitForTimeout(1000);
+    check('吊销后列表为空', (await page.locator('body').innerText()).includes('还没有令牌'));
+
     section('用户与存储');
     await page.goto(base + '/admin');
     check('后台页面渲染', (await page.locator('h1.page-title').textContent()).includes('用户与存储'));

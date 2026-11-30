@@ -39,6 +39,9 @@
           {% include "icons/trash.svg" %}<span>回收站</span>
           {% if page.common.trash_count > 0 %}<span class="nav-badge">{{ page.common.trash_count }}</span>{% endif %}
         </a>
+        <a class="nav-item{% if page.common.active == "ai" %} is-active{% endif %}" href="/ai"{% if page.common.active == "ai" %} aria-current="page"{% endif %}>
+          {% include "icons/robot.svg" %}<span>AI 访问</span>
+        </a>
         {% if page.common.is_admin %}
         <span class="side-divider" aria-hidden="true"></span>
         <a class="nav-item{% if page.common.active == "admin" %} is-active{% endif %}" href="/admin"{% if page.common.active == "admin" %} aria-current="page"{% endif %}>

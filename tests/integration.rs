@@ -1908,13 +1908,6 @@ async fn mcp_post(
     app.clone().oneshot(request).await.expect("mcp response")
 }
 
-fn session_token(cookie: &str) -> String {
-    cookie
-        .split_once('=')
-        .map(|(_, value)| value.to_string())
-        .expect("session cookie")
-}
-
 async fn mcp_json(response: Response) -> (StatusCode, Value) {
     let status = response.status();
     let text = body_text(response).await;
@@ -1926,7 +1919,7 @@ async fn mcp_json(response: Response) -> (StatusCode, Value) {
 async fn mcp_discover_and_tools_list() {
     let t = test_app().await;
     let (cookie, _csrf) = setup_admin(&t).await;
-    let token = session_token(&cookie);
+    let token = mcp_bearer(&t, &cookie).await;
 
     let body = mcp_request("server/discover", None, json!({}));
     let response = mcp_post(&t.app, Some(token.clone()), "server/discover", None, body).await;
@@ -1972,7 +1965,7 @@ async fn mcp_discover_and_tools_list() {
 async fn mcp_tools_drive_file_lifecycle() {
     let t = test_app().await;
     let (cookie, _csrf) = setup_admin(&t).await;
-    let token = session_token(&cookie);
+    let token = mcp_bearer(&t, &cookie).await;
 
     let args = json!({"path": "/mcp/hello.md", "content": "# hello from mcp"});
     let body = mcp_request(
@@ -2181,7 +2174,7 @@ async fn mcp_tools_drive_file_lifecycle() {
 async fn mcp_rejects_bad_auth_headers_and_version() {
     let t = test_app().await;
     let (cookie, _csrf) = setup_admin(&t).await;
-    let token = session_token(&cookie);
+    let token = mcp_bearer(&t, &cookie).await;
 
     let body = mcp_request("tools/list", None, json!({}));
     let builder = Request::builder()
@@ -2265,7 +2258,7 @@ async fn mcp_rejects_bad_auth_headers_and_version() {
     assert_eq!(value["error"]["code"], -32602, "unknown tool: {value}");
 
     let body = mcp_request("resources/list", None, json!({}));
-    let response = mcp_post(&t.app, Some(token), "resources/list", None, body).await;
+    let response = mcp_post(&t.app, Some(token.clone()), "resources/list", None, body).await;
     let (status, value) = mcp_json(response).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(value["error"]["code"], -32601, "unknown method: {value}");
@@ -2275,10 +2268,7 @@ async fn mcp_rejects_bad_auth_headers_and_version() {
         .method(Method::POST)
         .uri("/mcp")
         .header(header::CONTENT_TYPE, "application/json")
-        .header(
-            header::AUTHORIZATION,
-            format!("Bearer {}", session_token(&cookie)),
-        )
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
         .header(header::ORIGIN, "https://evil.example")
         .header(header::HOST, "localhost")
         .header("mcp-protocol-version", "2026-07-28")
@@ -2286,4 +2276,320 @@ async fn mcp_rejects_bad_auth_headers_and_version() {
     let request = builder.body(Body::from(body.to_string())).expect("request");
     let response = t.app.clone().oneshot(request).await.expect("response");
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+fn extract_new_token(html: &str) -> String {
+    let marker = "id=\"new-token\">";
+    let start = html.find(marker).expect("new token marker") + marker.len();
+    let rest = &html[start..];
+    let end = rest.find("</code>").expect("token end");
+    rest[..end].to_string()
+}
+
+async fn ai_page_csrf(t: &TestApp, cookie: &str) -> String {
+    let response = send(
+        &t.app,
+        Method::GET,
+        "/ai",
+        Some(cookie),
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = body_text(response).await;
+    extract_csrf(&html)
+}
+
+async fn create_ai_token(
+    t: &TestApp,
+    cookie: &str,
+    csrf: &str,
+    name: &str,
+    expires: &str,
+) -> String {
+    let response = send(
+        &t.app,
+        Method::POST,
+        "/ai/create",
+        Some(cookie),
+        form_body(&[("csrf", csrf), ("name", name), ("expires", expires)]),
+        Some("application/x-www-form-urlencoded"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER, "create token");
+    let location = header_text(&response, header::LOCATION);
+    assert!(location.starts_with("/ai?token="), "location: {location}");
+    let response = send(
+        &t.app,
+        Method::GET,
+        &location,
+        Some(cookie),
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "created page");
+    let html = body_text(response).await;
+    extract_new_token(&html)
+}
+
+async fn mcp_bearer(t: &TestApp, cookie: &str) -> String {
+    let csrf = ai_page_csrf(t, cookie).await;
+    create_ai_token(t, cookie, &csrf, "mcp test", "90").await
+}
+
+async fn token_id(t: &TestApp, hash: &str) -> i64 {
+    sqlx::query_scalar("SELECT id FROM api_tokens WHERE token_hash = ?")
+        .bind(hash)
+        .fetch_one(&t.state.pool)
+        .await
+        .expect("token id")
+}
+
+#[tokio::test]
+async fn ai_tokens_page_requires_login_and_csrf() {
+    let t = test_app().await;
+    let (cookie, _csrf) = setup_admin(&t).await;
+
+    let response = send(&t.app, Method::GET, "/ai", None, Body::empty(), None).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(header_text(&response, header::LOCATION).ends_with("/login"));
+
+    let response = send(
+        &t.app,
+        Method::POST,
+        "/ai/create",
+        Some(&cookie),
+        form_body(&[("csrf", "wrong"), ("name", "x"), ("expires", "90")]),
+        Some("application/x-www-form-urlencoded"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = send(
+        &t.app,
+        Method::POST,
+        "/ai/revoke",
+        Some(&cookie),
+        form_body(&[("csrf", "wrong"), ("id", "1")]),
+        Some("application/x-www-form-urlencoded"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn ai_token_generation_stores_only_hash_and_shows_prompt() {
+    let t = test_app().await;
+    let (cookie, _csrf) = setup_admin(&t).await;
+    let csrf = ai_page_csrf(&t, &cookie).await;
+    let token = create_ai_token(&t, &cookie, &csrf, "Claude Code", "90").await;
+
+    assert!(token.starts_with("cnat_"), "token: {token}");
+    assert_eq!(token.len(), 5 + 64);
+    assert!(
+        token
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    );
+
+    let stored: String = sqlx::query_scalar("SELECT token_hash FROM api_tokens")
+        .fetch_one(&t.state.pool)
+        .await
+        .expect("token hash");
+    assert_eq!(stored, cloudnest::auth::token_hash(&token));
+    assert_ne!(stored, token);
+
+    let raw_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_tokens WHERE token_hash = ?")
+        .bind(&token)
+        .fetch_one(&t.state.pool)
+        .await
+        .expect("raw token rows");
+    assert_eq!(raw_rows, 0);
+
+    let response = send(
+        &t.app,
+        Method::GET,
+        "/ai",
+        Some(&cookie),
+        Body::empty(),
+        None,
+    )
+    .await;
+    let html = body_text(response).await;
+    assert!(html.contains(">Claude Code<"), "list shows name");
+    assert!(
+        html.contains(&format!("{}…", &token[..11])),
+        "list shows prefix"
+    );
+    assert!(!html.contains(&token), "list must not leak the raw token");
+    assert!(
+        html.contains("Authorization: Bearer"),
+        "prompt explains the header"
+    );
+    assert!(html.contains("/mcp"), "prompt contains the endpoint");
+}
+
+#[tokio::test]
+async fn ai_token_authenticates_mcp_and_revoke_blocks_it() {
+    let t = test_app().await;
+    let (cookie, _csrf) = setup_admin(&t).await;
+    let csrf = ai_page_csrf(&t, &cookie).await;
+    let token = create_ai_token(&t, &cookie, &csrf, "dsh", "30").await;
+
+    let body = mcp_request("tools/list", None, json!({}));
+    let response = mcp_post(&t.app, Some(token.clone()), "tools/list", None, body).await;
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::OK, "mcp with api token: {value}");
+    assert_eq!(
+        value["result"]["tools"].as_array().expect("tools").len(),
+        10
+    );
+
+    let last_used: Option<i64> = sqlx::query_scalar("SELECT last_used FROM api_tokens LIMIT 1")
+        .fetch_one(&t.state.pool)
+        .await
+        .expect("last_used");
+    assert!(last_used.is_some());
+
+    let id = token_id(&t, &cloudnest::auth::token_hash(&token)).await;
+    let response = send(
+        &t.app,
+        Method::POST,
+        "/ai/revoke",
+        Some(&cookie),
+        form_body(&[("csrf", &csrf), ("id", &id.to_string())]),
+        Some("application/x-www-form-urlencoded"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+
+    let body = mcp_request("tools/list", None, json!({}));
+    let response = mcp_post(&t.app, Some(token), "tools/list", None, body).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn ai_token_expiry_and_limits_are_enforced() {
+    let t = test_app().await;
+    let (cookie, _csrf) = setup_admin(&t).await;
+    let csrf = ai_page_csrf(&t, &cookie).await;
+
+    let expired = format!("cnat_{}", "0".repeat(64));
+    let user_id: i64 = sqlx::query_scalar("SELECT id FROM users LIMIT 1")
+        .fetch_one(&t.state.pool)
+        .await
+        .expect("user id");
+    let now = chrono::Local::now().timestamp();
+    sqlx::query(
+        "INSERT INTO api_tokens (user_id, name, token_hash, token_prefix, created_at, expires_at)
+         VALUES (?, 'expired', ?, 'cnat_000000', ?, ?)",
+    )
+    .bind(user_id)
+    .bind(cloudnest::auth::token_hash(&expired))
+    .bind(now - 10)
+    .bind(now - 1)
+    .execute(&t.state.pool)
+    .await
+    .expect("insert expired token");
+
+    let body = mcp_request("tools/list", None, json!({}));
+    let response = mcp_post(&t.app, Some(expired), "tools/list", None, body).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    for index in 0..20 {
+        let raw = format!("cnat_{index:064}filler");
+        sqlx::query(
+            "INSERT INTO api_tokens (user_id, name, token_hash, token_prefix, created_at)
+             VALUES (?, ?, ?, 'cnat_000000', ?)",
+        )
+        .bind(user_id)
+        .bind(format!("filler-{index}"))
+        .bind(cloudnest::auth::token_hash(&raw))
+        .bind(now)
+        .execute(&t.state.pool)
+        .await
+        .expect("insert filler token");
+    }
+
+    let response = send(
+        &t.app,
+        Method::POST,
+        "/ai/create",
+        Some(&cookie),
+        form_body(&[("csrf", &csrf), ("name", "overflow"), ("expires", "90")]),
+        Some("application/x-www-form-urlencoded"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn ai_tokens_are_scoped_to_the_owner() {
+    let t = test_app().await;
+    let (cookie, _csrf) = setup_admin(&t).await;
+    let csrf = ai_page_csrf(&t, &cookie).await;
+    let token = create_ai_token(&t, &cookie, &csrf, "admin-token", "90").await;
+    let id = token_id(&t, &cloudnest::auth::token_hash(&token)).await;
+
+    let hash = cloudnest::auth::hash_password("other-password-123".to_string())
+        .await
+        .expect("hash");
+    let now = chrono::Local::now().timestamp();
+    sqlx::query(
+        "INSERT INTO users (username, password_hash, role, created_at) VALUES ('other', ?, 'user', ?)",
+    )
+    .bind(hash)
+    .bind(now)
+    .execute(&t.state.pool)
+    .await
+    .expect("insert user");
+    let other_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'other'")
+        .fetch_one(&t.state.pool)
+        .await
+        .expect("other id");
+    let (_token, other_csrf, other_cookie) =
+        cloudnest::auth::create_session(&t.state.pool, other_id, false, 3600)
+            .await
+            .expect("session");
+
+    let response = send(
+        &t.app,
+        Method::GET,
+        "/ai",
+        Some(&other_cookie),
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = body_text(response).await;
+    assert!(
+        !html.contains("admin-token"),
+        "other user must not see the token"
+    );
+    assert!(!html.contains(&format!("{}…", &token[..11])));
+
+    let response = send(
+        &t.app,
+        Method::POST,
+        "/ai/revoke",
+        Some(&other_cookie),
+        form_body(&[("csrf", &other_csrf), ("id", &id.to_string())]),
+        Some("application/x-www-form-urlencoded"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = header_text(&response, header::LOCATION);
+    assert!(
+        location.contains("err="),
+        "revoke must fail for another owner: {location}"
+    );
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_tokens WHERE id = ?")
+        .bind(id)
+        .fetch_one(&t.state.pool)
+        .await
+        .expect("remaining");
+    assert_eq!(remaining, 1);
 }

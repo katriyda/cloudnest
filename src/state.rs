@@ -3,9 +3,20 @@ use crate::db::{SetupError, init_pool};
 use crate::ratelimit::RateLimiter;
 use crate::update::UpdateService;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use tokio::sync::Semaphore;
+
+#[derive(Clone)]
+pub struct CreatedToken {
+    pub name: String,
+    pub token: String,
+    pub expires_text: String,
+    pub created_at: i64,
+}
+
+pub type CreatedTokenSlots = Arc<Mutex<HashMap<String, CreatedToken>>>;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -16,6 +27,7 @@ pub struct AppState {
     pub updates: UpdateService,
     pub limits: RateLimiter,
     pub password_gate: Arc<Semaphore>,
+    pub created_tokens: CreatedTokenSlots,
     config: Arc<RwLock<Arc<Config>>>,
     config_path: Option<Arc<PathBuf>>,
 }
@@ -53,6 +65,7 @@ impl AppState {
             updates: UpdateService::new(),
             limits: RateLimiter::new(),
             password_gate: Arc::new(Semaphore::new(password_slots)),
+            created_tokens: Arc::new(Mutex::new(HashMap::new())),
             config: Arc::new(RwLock::new(Arc::new(config))),
             config_path: config_path.map(Arc::new),
         })

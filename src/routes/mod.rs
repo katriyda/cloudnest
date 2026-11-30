@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod ai;
 pub mod auth_routes;
 pub mod files;
 pub mod settings;
@@ -51,6 +52,9 @@ pub fn router(state: AppState) -> Router {
         .route("/logout", post(auth_routes::logout))
         .route("/account", get(auth_routes::account_page))
         .route("/account/password", post(auth_routes::account_password))
+        .route("/ai", get(ai::index))
+        .route("/ai/create", post(ai::create))
+        .route("/ai/revoke", post(ai::revoke))
         .route("/files", get(files::index))
         .route("/files/upload", post(files::upload))
         .route("/files/delete", post(files::delete_file))

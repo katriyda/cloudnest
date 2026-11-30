@@ -547,3 +547,9 @@ body.dragging .drop-hint { display: flex; }
 [data-theme="dark"] .theme-moon { display: inline-flex; }
 [data-theme="dark"] .icon-btn > .theme-sun { display: none; }
 [data-theme="dark"] .icon-btn > .theme-moon { display: inline-flex; }
+
+.ai-copy-row { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; margin-bottom: var(--s-2); }
+.ai-token { flex: 1 1 240px; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-xs); padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-xs); background: var(--surface-2); word-break: break-all; }
+.ai-copy-block { margin-top: var(--s-5); display: flex; flex-direction: column; gap: var(--s-2); align-items: flex-start; }
+.ai-copy-block h3 { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+.ai-snippet { width: 100%; margin: 0; padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-xs); background: var(--surface-2); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
