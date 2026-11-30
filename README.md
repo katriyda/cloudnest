@@ -20,6 +20,7 @@ CloudNest 是一个轻量、可靠的个人云盘：单个静态二进制 + SQLi
 - **安全基础**：Argon2 密码哈希、HttpOnly 会话 Cookie、CSRF 防护；HTTPS 场景可强制 Secure Cookie。
 - **运维友好**：配置文件 + 环境变量覆盖、systemd 服务与日志、CLI 备份/恢复、SHA256 校验的发布产物。
 - **网页设置与在线更新**：管理员可在「站点设置」直接修改可调配置（保存后大多立即生效，无需重启），并在「版本更新」中检查、一键安装新版本，程序自动重启。
+- **MCP 服务端**：内置 `POST /mcp`（协议版本 `2026-07-28`），AI 客户端可用 Bearer 令牌浏览、读写文件并创建分享链接。
 
 > 说明：功能说明与当前实现保持一致；如有差异以实际版本为准。
 
@@ -224,6 +225,40 @@ cloudnest restore --from DIR                          # 从备份目录恢复
 ```
 
 无子命令时默认执行 `serve`，并读取默认配置文件 `/etc/cloudnest/config.toml`。
+
+## MCP（让 AI 操作云盘）
+
+服务端内置 MCP（Model Context Protocol）端点，遵循 `2026-07-28` 版协议：无状态、单次 POST、单个 JSON 响应，不需要 `initialize` 握手与 `Mcp-Session-Id`，也不需要额外进程。
+
+- 端点：`POST /mcp`
+- 鉴权：`Authorization: Bearer <会话令牌>`，令牌就是网页登录后的 `cn_session` 值（有效期与配置项 `session_days` 一致）；端点只认 Bearer，不认 Cookie
+- 工具：`list_files`、`read_file`、`write_file`、`create_folder`、`rename_path`、`move_path`、`delete_path`、`create_share`、`list_shares`、`usage`
+- 边界：单次写入上限 512 KiB，`read_file` 默认 64 KiB、最多 256 KiB；图片、视频等二进制文件仍用网页预览与下载
+- 安全：删除只会移入回收站；覆盖已有文件必须显式传 `overwrite=true`；跨站来源（`Origin` 与 `Host` 不符）一律拒绝
+
+客户端配置示例（Claude Desktop、Claude Code、Cursor 等）：
+
+```json
+{
+  "mcpServers": {
+    "cloudnest": {
+      "type": "http",
+      "url": "https://drive.example.com/mcp",
+      "headers": { "Authorization": "Bearer <cn_session 的值>" }
+    }
+  }
+}
+```
+
+获取令牌：登录网页后在开发者工具里复制 `cn_session` Cookie 的值，或用 curl 登录后读取 `Set-Cookie`：
+
+```bash
+curl -s -D - -o /dev/null \
+  -d 'username=admin&password=你的密码' \
+  https://drive.example.com/login | grep -i set-cookie
+```
+
+> 令牌等价于一次登录会话：泄露等同于密码泄露。撤销方式是网页退出登录，或删除数据库中对应的 `sessions` 行。自托管场景下这里用静态 Bearer，未实现 OAuth。
 
 ## 备份与恢复
 

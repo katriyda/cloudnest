@@ -105,6 +105,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/update/check", get(settings::check_update))
         .route("/admin/update/apply", post(settings::apply_update))
         .route("/api/version", get(api_version))
+        .route("/mcp", post(crate::mcp::handle))
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(state.clone(), body_limits))
         .layer(middleware::from_fn_with_state(

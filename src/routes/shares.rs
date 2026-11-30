@@ -100,7 +100,7 @@ fn host_is_safe(host: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
 }
 
-fn share_url(state: &AppState, headers: &HeaderMap, token: &str) -> String {
+pub(crate) fn share_url(state: &AppState, headers: &HeaderMap, token: &str) -> String {
     let config = state.config();
     if let Some(public_url) = &config.public_url {
         return format!("{public_url}/s/{token}");

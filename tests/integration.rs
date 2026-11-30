@@ -1893,3 +1893,445 @@ async fn legacy_and_outdated_asset_urls_redirect_to_current_version() {
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+fn mcp_meta() -> Value {
+    json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    })
+}
+
+fn mcp_request(method: &str, tool: Option<String>, params: Value) -> Value {
+    let mut body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": params,
+    });
+    body["params"]["_meta"] = mcp_meta();
+    if let Some(tool) = tool {
+        body["params"]["name"] = Value::String(tool);
+    }
+    body
+}
+
+async fn mcp_post(
+    app: &Router,
+    token: Option<String>,
+    method: &str,
+    tool: Option<String>,
+    body: Value,
+) -> Response {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", method);
+    if let Some(token) = token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(tool) = tool {
+        builder = builder.header("mcp-name", tool);
+    }
+    let request = builder
+        .body(Body::from(body.to_string()))
+        .expect("mcp request");
+    app.clone().oneshot(request).await.expect("mcp response")
+}
+
+fn session_token(cookie: &str) -> String {
+    cookie
+        .split_once('=')
+        .map(|(_, value)| value.to_string())
+        .expect("session cookie")
+}
+
+async fn mcp_json(response: Response) -> (StatusCode, Value) {
+    let status = response.status();
+    let text = body_text(response).await;
+    let value: Value = serde_json::from_str(&text).expect("mcp json");
+    (status, value)
+}
+
+#[tokio::test]
+async fn mcp_discover_and_tools_list() {
+    let t = test_app().await;
+    let (cookie, _csrf) = setup_admin(&t).await;
+    let token = session_token(&cookie);
+
+    let body = mcp_request("server/discover", None, json!({}));
+    let response = mcp_post(&t.app, Some(token.clone()), "server/discover", None, body).await;
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::OK, "discover: {value}");
+    let result = &value["result"];
+    assert_eq!(result["resultType"], "complete");
+    assert_eq!(result["supportedVersions"][0], "2026-07-28");
+    assert_eq!(result["capabilities"]["tools"], json!({}));
+    assert_eq!(
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "cloudnest"
+    );
+
+    let body = mcp_request("tools/list", None, json!({}));
+    let response = mcp_post(&t.app, Some(token), "tools/list", None, body).await;
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::OK, "tools/list: {value}");
+    let tools = value["result"]["tools"]
+        .as_array()
+        .expect("tools array")
+        .clone();
+    assert_eq!(tools.len(), 10);
+    let names: Vec<String> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap_or_default().to_string())
+        .collect();
+    for expected in [
+        "list_files",
+        "read_file",
+        "write_file",
+        "create_share",
+        "usage",
+    ] {
+        assert!(names.contains(&expected.to_string()), "missing {expected}");
+    }
+    // Streamable HTTP 客户端一定会解析 inputSchema 根部的 object。
+    for tool in &tools {
+        assert_eq!(tool["inputSchema"]["type"], "object");
+    }
+}
+
+#[tokio::test]
+async fn mcp_tools_drive_file_lifecycle() {
+    let t = test_app().await;
+    let (cookie, _csrf) = setup_admin(&t).await;
+    let token = session_token(&cookie);
+
+    // 写文件
+    let args = json!({"path": "/mcp/hello.md", "content": "# hello from mcp"});
+    let body = mcp_request(
+        "tools/call",
+        Some("write_file".to_string()),
+        json!({"arguments": args}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token.clone()),
+        "tools/call",
+        Some("write_file".to_string()),
+        body,
+    )
+    .await;
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(value["result"]["isError"].is_null(), "write_file: {value}");
+    assert_eq!(value["result"]["structuredContent"]["created"], true);
+
+    // 列出目录
+    let body = mcp_request(
+        "tools/call",
+        Some("list_files".to_string()),
+        json!({"arguments": {"path": "/mcp"}}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token.clone()),
+        "tools/call",
+        Some("list_files".to_string()),
+        body,
+    )
+    .await;
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = value["result"]["structuredContent"]["entries"]
+        .as_array()
+        .expect("entries");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["name"], "hello.md");
+    assert_eq!(entries[0]["path"], "/mcp/hello.md");
+
+    // 读取内容
+    let body = mcp_request(
+        "tools/call",
+        Some("read_file".to_string()),
+        json!({"arguments": {"path": "/mcp/hello.md"}}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token.clone()),
+        "tools/call",
+        Some("read_file".to_string()),
+        body,
+    )
+    .await;
+    let (_, value) = mcp_json(response).await;
+    assert_eq!(
+        value["result"]["structuredContent"]["content"],
+        "# hello from mcp"
+    );
+    assert_eq!(value["result"]["structuredContent"]["truncated"], false);
+
+    // 重复写入必须显式 overwrite
+    let body = mcp_request(
+        "tools/call",
+        Some("write_file".to_string()),
+        json!({"arguments": {"path": "/mcp/hello.md", "content": "x"}}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token.clone()),
+        "tools/call",
+        Some("write_file".to_string()),
+        body,
+    )
+    .await;
+    let (_, value) = mcp_json(response).await;
+    assert_eq!(value["result"]["isError"], true, "conflict: {value}");
+
+    let body = mcp_request(
+        "tools/call",
+        Some("write_file".to_string()),
+        json!({"arguments": {"path": "/mcp/hello.md", "content": "# v2", "overwrite": true}}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token.clone()),
+        "tools/call",
+        Some("write_file".to_string()),
+        body,
+    )
+    .await;
+    let (_, value) = mcp_json(response).await;
+    assert_eq!(value["result"]["structuredContent"]["created"], false);
+
+    // 创建分享链接
+    let body = mcp_request(
+        "tools/call",
+        Some("create_share".to_string()),
+        json!({"arguments": {"path": "/mcp/hello.md"}}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token.clone()),
+        "tools/call",
+        Some("create_share".to_string()),
+        body,
+    )
+    .await;
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::OK, "share: {value}");
+    let url = value["result"]["structuredContent"]["url"]
+        .as_str()
+        .expect("share url");
+    assert!(url.contains("/s/"), "share url: {url}");
+
+    let share_token = value["result"]["structuredContent"]["token"]
+        .as_str()
+        .expect("share token")
+        .to_string();
+    let response = send(
+        &t.app,
+        Method::GET,
+        &format!("/s/{share_token}/download"),
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_text(response).await, "# v2");
+
+    // 移动后再删除
+    let body = mcp_request(
+        "tools/call",
+        Some("move_path".to_string()),
+        json!({"arguments": {"path": "/mcp/hello.md", "to": "/"}}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token.clone()),
+        "tools/call",
+        Some("move_path".to_string()),
+        body,
+    )
+    .await;
+    let (_, value) = mcp_json(response).await;
+    assert_eq!(value["result"]["structuredContent"]["path"], "/hello.md");
+
+    let body = mcp_request(
+        "tools/call",
+        Some("delete_path".to_string()),
+        json!({"arguments": {"path": "/hello.md"}}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token.clone()),
+        "tools/call",
+        Some("delete_path".to_string()),
+        body,
+    )
+    .await;
+    let (_, value) = mcp_json(response).await;
+    assert!(value["result"]["structuredContent"]["trash_group"].is_string());
+
+    // 回收站里能找到
+    let body = mcp_request(
+        "tools/call",
+        Some("list_files".to_string()),
+        json!({"arguments": {"path": "/"}}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token.clone()),
+        "tools/call",
+        Some("list_files".to_string()),
+        body,
+    )
+    .await;
+    let (_, value) = mcp_json(response).await;
+    let names: Vec<String> = value["result"]["structuredContent"]["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(names, vec!["mcp".to_string()], "root listing: {value}");
+
+    let body = mcp_request(
+        "tools/call",
+        Some("usage".to_string()),
+        json!({"arguments": {}}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token),
+        "tools/call",
+        Some("usage".to_string()),
+        body,
+    )
+    .await;
+    let (_, value) = mcp_json(response).await;
+    let usage = &value["result"]["structuredContent"];
+    assert_eq!(usage["username"], "admin");
+    assert_eq!(usage["file_count"], 0);
+    assert!(usage["used_bytes"].as_i64().unwrap_or(-1) >= 0);
+}
+
+#[tokio::test]
+async fn mcp_rejects_bad_auth_headers_and_version() {
+    let t = test_app().await;
+    let (cookie, _csrf) = setup_admin(&t).await;
+    let token = session_token(&cookie);
+
+    // 只有 Cookie 没有 Bearer：必须 401，避免把网页会话暴露给跨站请求。
+    let body = mcp_request("tools/list", None, json!({}));
+    let builder = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, &cookie)
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/list");
+    let request = builder.body(Body::from(body.to_string())).expect("request");
+    let response = t.app.clone().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    // 错误令牌
+    let response = mcp_post(
+        &t.app,
+        Some("nope".to_string()),
+        "tools/list",
+        None,
+        body.clone(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    // 缺少版本头 → -32020
+    let builder = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("mcp-method", "tools/list");
+    let request = builder.body(Body::from(body.to_string())).expect("request");
+    let response = t.app.clone().oneshot(request).await.expect("response");
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(value["error"]["code"], -32020, "missing version: {value}");
+
+    // 不支持的版本 → -32022
+    let mut body = body.clone();
+    body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2025-11-25");
+    let builder = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("mcp-protocol-version", "2025-11-25")
+        .header("mcp-method", "tools/list");
+    let request = builder.body(Body::from(body.to_string())).expect("request");
+    let response = t.app.clone().oneshot(request).await.expect("response");
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(value["error"]["code"], -32022, "bad version: {value}");
+    assert_eq!(value["error"]["data"]["supported"][0], "2026-07-28");
+
+    // Mcp-Method 与 body 不一致 → -32020
+    let body = mcp_request("tools/list", None, json!({}));
+    let builder = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/call");
+    let request = builder.body(Body::from(body.to_string())).expect("request");
+    let response = t.app.clone().oneshot(request).await.expect("response");
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(value["error"]["code"], -32020, "method mismatch: {value}");
+
+    // 未知工具 → -32602
+    let body = mcp_request(
+        "tools/call",
+        Some("rm_rf".to_string()),
+        json!({"arguments": {}}),
+    );
+    let response = mcp_post(
+        &t.app,
+        Some(token.clone()),
+        "tools/call",
+        Some("rm_rf".to_string()),
+        body,
+    )
+    .await;
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(value["error"]["code"], -32602, "unknown tool: {value}");
+
+    // 未实现的方法 → 404 + -32601
+    let body = mcp_request("resources/list", None, json!({}));
+    let response = mcp_post(&t.app, Some(token), "resources/list", None, body).await;
+    let (status, value) = mcp_json(response).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(value["error"]["code"], -32601, "unknown method: {value}");
+
+    // 非本站 Origin 被拒绝（防 DNS rebinding）
+    let body = mcp_request("tools/list", None, json!({}));
+    let builder = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(
+            header::AUTHORIZATION,
+            format!("Bearer {}", session_token(&cookie)),
+        )
+        .header(header::ORIGIN, "https://evil.example")
+        .header(header::HOST, "localhost")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/list");
+    let request = builder.body(Body::from(body.to_string())).expect("request");
+    let response = t.app.clone().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}

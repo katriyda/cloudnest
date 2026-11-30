@@ -56,7 +56,7 @@ impl FromRequestParts<AppState> for AdminUser {
     }
 }
 
-async fn load_session(pool: &SqlitePool, token: &str) -> Result<CurrentUser, AppError> {
+pub(crate) async fn load_session(pool: &SqlitePool, token: &str) -> Result<CurrentUser, AppError> {
     let now = crate::util::now_ts();
     let row: Option<(i64, String, String, i64, i64, String, i64)> = sqlx::query_as(
         "SELECT u.id, u.username, u.role, u.disabled, u.quota_bytes, s.csrf, s.expires_at
