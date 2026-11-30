@@ -70,7 +70,6 @@ jobs:
             exit 1
           fi
           file "$binary"
-          # musl 目标可能产出 static-pie 或 static，两者都算静态链接
           if ! file "$binary" | grep -Eq "statically linked|static-pie linked"; then
             echo "::error::$binary 不是静态链接，musl 构建失败"
             exit 1
@@ -91,8 +90,6 @@ jobs:
           fi
           mkdir -p "dist/$pkg"
           cp "$binary" "dist/$pkg/cloudnest"
-          # Windows 工作区可能把 CRLF 带入脚本；发布前强制归一化并校验，
-          # 否则直接执行会报 pipefail 无效或 $'\r': command not found。
           sed -i 's/\r$//' scripts/install.sh
           if grep -q $'\r' scripts/install.sh; then
             echo "::error::scripts/install.sh 含 CRLF 行尾"

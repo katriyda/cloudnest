@@ -1,7 +1,5 @@
 name: CI
 
-# 每次 push 到 main/master 时执行：代码格式、Clippy、测试与安装脚本检查
-
 on:
   push:
     branches:
@@ -77,8 +75,6 @@ jobs:
         working-directory: tests/e2e
         run: |
           npm ci
-          # GitHub 的 ubuntu 镜像已自带 Chromium 运行库；这里不用 --with-deps，
-          # 避免第三方 apt 源（如 packages.microsoft.com）不可用时整个任务失败。
           npx playwright install chromium
 
       - name: 安装 Chromium 运行库（尽力而为）

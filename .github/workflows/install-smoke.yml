@@ -1,6 +1,5 @@
 name: Install smoke test
 
-# 在发布产物上真实执行一键安装脚本，验证下载、校验、安装、unit 文件与 CLI。
 on:
   workflow_dispatch:
   release:
@@ -27,13 +26,11 @@ jobs:
           fi
           bash -n /tmp/install.sh
           chmod +x /tmp/install.sh
-          # 直接执行以覆盖 shebang 场景，而不是只测 bash /tmp/install.sh
           sudo /tmp/install.sh --no-start
 
       - name: 校验安装结果
         run: |
           set -euo pipefail
-          # 取最近写入的 unit，避免误选系统自带服务（如 chrony）
           unit=$(ls -t /etc/systemd/system/*.service | head -n 1)
           echo "unit: $unit"
           cat "$unit"
@@ -47,7 +44,6 @@ jobs:
           systemctl is-enabled "$(basename "$unit")"
           "$bin" status -c "$cfg" || true
           file "$bin" | grep -Eq "statically linked|static-pie linked"
-          # 自更新检查：应能读到真实 Release 并判断已是最新版本
           "$bin" update
 
       - name: 校验 Release 资产与 SHA256SUMS
