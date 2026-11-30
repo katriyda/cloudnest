@@ -130,7 +130,6 @@ pub async fn save(
     file_config.validate()?;
     file_config.save(path)?;
 
-    // 让新配置立即生效；监听地址与数据目录的变更需要重启进程才能应用。
     let startup = state.config();
     let mut runtime = file_config.clone();
     runtime.apply_env();

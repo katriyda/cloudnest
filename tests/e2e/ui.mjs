@@ -1,15 +1,3 @@
-// CloudNest 网页端到端测试。
-//
-// 这套脚本会自己拉起一个临时实例（临时数据目录 + 随机端口），然后用真实的
-// Chromium 逐项走一遍网页功能：初始化、登录、文件管理、上传（含分片与拖拽）、
-// 分享、回收站、账户、后台、站点设置、主题与移动端导航等。
-//
-// 运行方式：
-//   cd tests/e2e && npm install && npx playwright install chromium && node ui.mjs
-// 可用 CLOUDNEST_BIN 指定被测二进制，默认使用 target/debug/cloudnest(.exe)。
-//
-// 设计要点：断言失败不会中断整轮测试，最后统一汇总并以非 0 退出码结束，
-// 这样 CI 能一眼看到是哪个功能坏了，而不是只看到“第一个错误”。
 
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -42,7 +30,6 @@ async function waitForServer(url, timeoutMs = 30000) {
       const response = await fetch(url + '/healthz');
       if (response.ok) return true;
     } catch {
-      // 还没起来，继续等。
     }
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -125,7 +112,6 @@ async function run({ base, browser }) {
   const rowFor = (p, name) => p.locator('.row:has(.file-name:text-is("' + name + '"))');
 
   try {
-    // ---------- 初始化与登录 ----------
     section('初始化与登录');
     await page.goto(base + '/setup');
     check('初始化页可访问', await page.locator('input[name=password_confirm]').count() === 1);
@@ -148,7 +134,6 @@ async function run({ base, browser }) {
     await login(page);
     check('正确密码可以登录', page.url().includes('/files'));
 
-    // ---------- 文件列表基础 ----------
     section('文件列表');
     await uploadFixture(page, [
       { name: 'note.txt', body: 'note body', type: 'text/plain' },
@@ -178,7 +163,6 @@ async function run({ base, browser }) {
     await page.waitForTimeout(700);
     check('列表视图渲染', await page.locator('.file-table').count() === 1);
 
-    // ---------- 行内菜单 ----------
     section('文件操作菜单');
     await page.locator('.row-actions .icon-btn').first().click();
     await page.waitForTimeout(250);
@@ -189,7 +173,6 @@ async function run({ base, browser }) {
     check('点击外部关闭更多菜单',
       await page.evaluate(() => getComputedStyle(document.querySelector('.row .more-menu')).display) === 'none');
 
-    // ---------- 上传 ----------
     section('上传');
     await page.setInputFiles('[data-file-input]', {
       name: 'picker.txt', mimeType: 'text/plain', buffer: Buffer.from('picker upload'),
@@ -223,7 +206,6 @@ async function run({ base, browser }) {
     });
     check('上传面板可关闭', await page.evaluate(() => !!document.querySelector('[data-upload-close]')) && uploadPanel !== null);
 
-    // ---------- 对话框 ----------
     section('对话框');
     for (const round of [1, 2]) {
       await page.click('button:has-text("新建文件夹")');
@@ -261,7 +243,6 @@ async function run({ base, browser }) {
     await page.click('#modal button[data-modal-close]');
     await page.waitForTimeout(300);
 
-    // ---------- 删除与回收站 ----------
     section('回收站');
     await rowFor(page, renamed).locator('.row-actions .icon-btn').click();
     await page.waitForTimeout(200);
@@ -278,7 +259,6 @@ async function run({ base, browser }) {
     await page.waitForTimeout(900);
     check('回收站恢复可用', await page.locator('.row').count() === 0);
 
-    // ---------- 预览与下载 ----------
     section('预览与下载');
     await page.goto(base + '/files');
     await page.waitForTimeout(250);
@@ -289,7 +269,6 @@ async function run({ base, browser }) {
     await page.click('a:has-text("下载")');
     check('文件下载可行', !!(await downloadEvent));
 
-    // ---------- 分享 ----------
     section('分享链接');
     await page.goto(base + '/files');
     await page.waitForTimeout(250);
@@ -324,13 +303,11 @@ async function run({ base, browser }) {
     check('访客可以下载', !!(await guestDownload));
     await guestContext.close();
 
-    // ---------- 账户 ----------
     section('账户设置');
     await page.goto(base + '/account?ok=' + encodeURIComponent('测试提示'));
     await page.waitForTimeout(300);
     check('账户页显示操作提示', (await page.locator('.toast').textContent().catch(() => '')).includes('测试提示'));
 
-    // ---------- 后台 ----------
     section('用户与存储');
     await page.goto(base + '/admin');
     check('后台页面渲染', (await page.locator('h1.page-title').textContent()).includes('用户与存储'));
@@ -350,7 +327,6 @@ async function run({ base, browser }) {
     await page.waitForTimeout(1000);
     check('禁用用户', (await page.locator('tr:has-text("member") .badge').textContent()).includes('已禁用'));
 
-    // ---------- 站点设置 ----------
     section('站点设置');
     await page.goto(base + '/admin/settings');
     check('站点设置页渲染', await page.locator('#update-panel').count() === 1);
@@ -363,7 +339,6 @@ async function run({ base, browser }) {
     await page.waitForTimeout(3000);
     check('检查更新有反馈', (await page.locator('#update-state').textContent()).length > 4);
 
-    // ---------- 主题与移动端 ----------
     section('主题与移动端');
     await page.goto(base + '/files');
     await page.waitForTimeout(250);
@@ -383,7 +358,6 @@ async function run({ base, browser }) {
       await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));
     check('移动端显示菜单按钮', await page.locator('.menu-btn').isVisible());
 
-    // 移动端布局体检：把“能看出来”的对齐问题变成断言，避免以后又悄悄退化。
     const layoutProblems = await page.evaluate(() => {
       const problems = [];
       const vw = document.documentElement.clientWidth;
@@ -397,7 +371,6 @@ async function run({ base, browser }) {
       const name = (el) => el.tagName.toLowerCase() + (el.className && typeof el.className === 'string'
         ? '.' + el.className.trim().split(/\s+/).join('.') : '');
       const midY = (rect) => rect.top + rect.height / 2;
-      // 只检查当前视口里的元素，滚动区域里的按钮不参与测量。
       const inView = (rect) => rect.top < window.innerHeight && rect.bottom > -window.innerHeight;
       for (const el of document.querySelectorAll('body *')) {
         if (!visible(el)) continue;
@@ -408,7 +381,6 @@ async function run({ base, browser }) {
           problems.push('横向溢出 ' + name(el) + ' ' + Math.round(rect.left) + '..' + Math.round(rect.right) + '/' + vw);
         }
       }
-      // 图标与容器垂直居中；纯图标按钮还要求水平居中。
       for (const host of document.querySelectorAll('.icon-btn, .btn, .nav-item, .view-toggle a, .card-more, .file-ico, .badge, .toast')) {
         if (!visible(host)) continue;
         const svg = [...host.querySelectorAll('svg')].find(visible);
@@ -425,7 +397,6 @@ async function run({ base, browser }) {
           if (dx > 1.2) problems.push('图标水平偏移 ' + name(host) + ' ' + dx.toFixed(1) + 'px');
         }
       }
-      // 触控目标尺寸：移动端主要控件不应小于 32px。
       for (const el of document.querySelectorAll('.icon-btn, .btn, .crumb, .sort-tabs a, .nav-item, .view-toggle a, .card-more')) {
         if (!visible(el)) continue;
         if (el.closest('.sidebar') && getComputedStyle(el.closest('.sidebar')).visibility === 'hidden') continue;
@@ -487,7 +458,6 @@ async function run({ base, browser }) {
       return getComputedStyle(sidebar).visibility === 'hidden' && sidebar.getBoundingClientRect().x < 0;
     }));
 
-    // ---------- 错误页与退出 ----------
     section('错误页与退出');
     await page.setViewportSize({ width: 1366, height: 900 });
     await page.goto(base + '/no-such-page');
@@ -499,7 +469,6 @@ async function run({ base, browser }) {
   } catch (error) {
     check('测试执行异常', false, error.message.split('\n')[0]);
   } finally {
-    // 401（故意的错误登录）与 404（故意的错误地址）属于预期内的网络错误。
     const unexpected = consoleErrors.filter((line) =>
       !/status of 401/.test(line) && !/status of 404/.test(line));
     check('页面没有未预期的 JS 报错', unexpected.length === 0, unexpected.join(' | '));

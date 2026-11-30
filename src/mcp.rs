@@ -1,12 +1,3 @@
-//! MCP（Model Context Protocol）服务端，协议版本 2026-07-28。
-//!
-//! 这一版协议是无状态的：没有 `initialize` 握手、没有 `Mcp-Session-Id`，
-//! 每个请求自带协议版本与客户端能力（`params._meta`），所以这里只需要一个
-//! 纯函数式的 POST handler。服务端只用单个 JSON 响应，不实现 SSE 与长连接订阅。
-//!
-//! 鉴权用 `Authorization: Bearer <会话令牌>`（复用网页登录的 sessions 表），
-//! 自托管场景不实现 OAuth。
-
 use crate::auth;
 use crate::error::AppError;
 use crate::routes::shares;
@@ -24,7 +15,6 @@ use tokio::io::AsyncReadExt;
 
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
 
-/// 单次写入的正文上限；请求体本身受 1 MiB 的通用限制约束。
 const MAX_WRITE_BYTES: usize = 512 * 1024;
 const READ_DEFAULT_BYTES: usize = 64 * 1024;
 const READ_MAX_BYTES: usize = 256 * 1024;
@@ -84,7 +74,6 @@ pub async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Byt
     };
     let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
 
-    // 本协议没有客户端通知；收到通知时只确认，不返回结果体。
     if id.is_null() {
         return StatusCode::ACCEPTED.into_response();
     }
@@ -116,7 +105,6 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-/// 挡住浏览器发起的跨站请求（DNS rebinding）；MCP 客户端一般不带 Origin。
 fn origin_allowed(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
         return true;
@@ -161,7 +149,6 @@ fn unauthorized() -> Response {
     response
 }
 
-/// 校验 MCP-Protocol-Version / Mcp-Method / Mcp-Name 与请求体一致。
 fn validate_headers(
     headers: &HeaderMap,
     id: &Value,
@@ -421,7 +408,6 @@ async fn call_tool(
                 }),
             ),
         ),
-        // 工具自身的失败（文件不存在、配额不足等）按 isError 返回，模型能看到并可自我纠正。
         Err(err) => json_body(
             StatusCode::OK,
             rpc_result(

@@ -34,7 +34,6 @@ impl AppError {
         Self::Internal(format!("{err}"))
     }
 
-    /// 请求过于频繁：429 + Retry-After。
     pub fn rate_limited(message: impl Into<String>, retry_after: i64) -> Self {
         Self::TooManyRequests {
             message: message.into(),

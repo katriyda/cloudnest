@@ -1,18 +1,8 @@
-//! 静态资源清单与响应构造。
-//!
-//! 资源地址由 build.rs 生成：`/static/v/<内容哈希>/…`。URL 里带内容哈希，
-//! 所以可以放心使用一年期的 `immutable` 缓存；而页面 HTML 始终 `no-store`，
-//! 新版本页面必然引用新的资源地址，旧缓存不会再被使用。
-//!
-//! 旧的固定地址（`/static/app.css` 等）保留为临时跳转，避免升级前缓存的旧 HTML
-//! 拿到 404，也让残留在中间缓存里的旧页面能自动回到当前版本。
-
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 
 include!(concat!(env!("OUT_DIR"), "/asset_urls.rs"));
 
-/// 模板里使用的资源地址。字段都是 `&'static str`，可以直接输出到 HTML。
 #[derive(Clone, Copy, Debug)]
 pub struct Assets {
     pub version: &'static str,
@@ -44,9 +34,7 @@ impl Default for Assets {
     }
 }
 
-/// 带内容哈希的地址可以缓存一年，且不再回源校验。
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
-/// 跳过缓存必须回源的响应（旧地址的临时跳转）。
 const NO_STORE: &str = "no-store";
 
 const APP_CSS_BODY: &[u8] = include_bytes!("../static/app.css");
@@ -73,7 +61,6 @@ const JS_TYPE: &str = "application/javascript; charset=utf-8";
 const SVG_TYPE: &str = "image/svg+xml";
 const FONT_TYPE: &str = "font/woff2";
 
-/// 一个可对外提供的静态资源。
 #[derive(Clone, Copy)]
 pub struct Asset {
     url: &'static str,
@@ -97,13 +84,11 @@ impl Asset {
         }
     }
 
-    /// 当前版本的访问地址。
     pub const fn url(self) -> &'static str {
         self.url
     }
 }
 
-/// 站点根目录下的静态资源（按文件名查表）。
 pub fn lookup(name: &str) -> Option<Asset> {
     Some(match name {
         "app.css" => Asset::new(APP_CSS_URL, APP_CSS_BODY, CSS_TYPE, APP_CSS_ETAG),
@@ -116,7 +101,6 @@ pub fn lookup(name: &str) -> Option<Asset> {
     })
 }
 
-/// 字体目录下的静态资源（按文件名查表）。
 pub fn lookup_font(name: &str) -> Option<Asset> {
     Some(match name {
         "space-grotesk-latin-400-normal.woff2" => Asset::new(
@@ -175,10 +159,8 @@ fn cacheable(body: &'static [u8], content_type: &'static str, etag: &'static str
     response
 }
 
-/// 生成资源响应：版本匹配时按内容哈希长期缓存，版本不匹配则跳到当前地址。
 pub fn serve(asset: Asset, requested_version: &str, request_headers: &HeaderMap) -> Response {
     if requested_version != ASSET_VERSION {
-        // 旧页面或残留缓存引用了以前的版本：跳到当前版本，避免新旧混用。
         return redirect_to(asset.url);
     }
     if request_headers
@@ -195,7 +177,6 @@ pub fn serve(asset: Asset, requested_version: &str, request_headers: &HeaderMap)
     cacheable(asset.body, asset.content_type, asset.etag)
 }
 
-/// 旧固定地址 → 当前带哈希地址。跳转本身禁止缓存，保证每次都能回到最新版本。
 pub fn redirect_to(url: &'static str) -> Response {
     let mut response = Redirect::temporary(url).into_response();
     response

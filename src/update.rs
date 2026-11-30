@@ -9,11 +9,9 @@ use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// 默认从 GitHub Releases 读取正式版本。
 pub const DEFAULT_API_BASE: &str = "https://api.github.com";
 pub const REPO: &str = "katriyda/cloudnest";
 const USER_AGENT: &str = "cloudnest-updater";
-/// 发布包大小上限，防止更新源返回超大响应拖垮内存。
 const MAX_ASSET_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_CHECKSUM_BYTES: u64 = 1024 * 1024;
 
@@ -82,7 +80,6 @@ struct ApiRelease {
     assets: Vec<ApiAsset>,
 }
 
-/// 在线更新服务：保存更新源地址，并用互斥锁避免并发安装。
 #[derive(Clone)]
 pub struct UpdateService {
     inner: Arc<Inner>,
@@ -129,7 +126,6 @@ impl UpdateService {
         *guard = base;
     }
 
-    /// 占用更新锁：同一时间只允许一个安装任务。
     pub fn begin(&self) -> bool {
         !self.inner.busy.swap(true, Ordering::SeqCst)
     }
@@ -147,7 +143,6 @@ impl UpdateService {
         Ok(status_for(&release, VERSION))
     }
 
-    /// 检查、下载、校验并解压新版本到 work_dir（该目录应已存在且为空）。
     pub fn stage_latest(&self, work_dir: &Path) -> UpdateResult<StagedUpdate> {
         let release = self.latest()?;
         let api_base = self.api_base();
@@ -207,7 +202,6 @@ pub fn target_arch() -> UpdateResult<&'static str> {
     }
 }
 
-/// 网页一键更新目前只在 Linux（静态 musl 发布包）上自动安装并原地重启。
 pub fn web_update_supported() -> bool {
     cfg!(target_os = "linux")
 }
@@ -238,7 +232,6 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     false
 }
 
-/// 拆出 URL 的 (scheme, host)，只用于下载地址白名单校验。
 fn split_url(url: &str) -> Option<(String, String)> {
     let (scheme, rest) = url.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -265,8 +258,6 @@ fn is_loopback_host(host: &str) -> bool {
     host == "localhost" || host.starts_with("127.") || host == "[::1]"
 }
 
-/// 更新下载地址必须来自配置的更新源或官方 GitHub 资产域名（HTTPS）。
-/// 允许 http 仅用于本机回环地址（测试/离线镜像）。
 pub fn is_allowed_download_url(url: &str, api_base: &str) -> bool {
     let Some((scheme, host)) = split_url(url) else {
         return false;
@@ -283,7 +274,6 @@ pub fn is_allowed_download_url(url: &str, api_base: &str) -> bool {
         && (host == "github.com" || host.ends_with(".githubusercontent.com"))
 }
 
-/// 从 SHA256SUMS 或 asset.sha256 中取出对应文件的校验值。
 pub fn checksum_for(text: &str, asset_name: &str) -> Option<String> {
     text.lines().find_map(|line| {
         let trimmed = line.trim();
@@ -294,7 +284,6 @@ pub fn checksum_for(text: &str, asset_name: &str) -> Option<String> {
     })
 }
 
-/// 下载发布包、校验 SHA256 并解出 cloudnest 可执行文件。
 pub fn stage_release(
     release: &Release,
     work_dir: &Path,
@@ -311,7 +300,6 @@ pub fn stage_release(
         .ok_or_else(|| fail("发布中缺少 SHA256 校验文件"))?
         .url
         .clone();
-    // 只允许从配置的更新源或官方 GitHub 资产域下载，避免被篡改的 API 响应把下载引到任意主机。
     if !is_allowed_download_url(&asset_url, api_base) {
         return Err(fail(format!(
             "下载地址不在允许的更新源内，拒绝安装：{asset_url}"
@@ -386,7 +374,6 @@ pub fn stage_release(
     })
 }
 
-/// 替换前把数据库快照到数据目录下的 backups，返回备份文件路径。
 pub async fn backup_database(data_dir: &Path) -> UpdateResult<Option<PathBuf>> {
     let db_path = data_dir.join("cloudnest.db");
     if !db_path.exists() {
@@ -418,7 +405,6 @@ pub async fn backup_database(data_dir: &Path) -> UpdateResult<Option<PathBuf>> {
     Ok(Some(backup_path))
 }
 
-/// 用下载好的新程序替换当前可执行文件，返回旧程序备份路径。
 pub fn replace_exe(staged: &Path) -> UpdateResult<PathBuf> {
     if !cfg!(unix) {
         return Err(fail("当前平台不支持自动安装，请使用发布包或命令行更新"));
@@ -460,7 +446,6 @@ pub fn replace_exe(staged: &Path) -> UpdateResult<PathBuf> {
     Ok(previous)
 }
 
-/// 把旧程序复制回去，用于 CLI 重启失败后的回滚。
 pub fn restore_previous(previous: &Path) -> UpdateResult<()> {
     let current_exe =
         std::env::current_exe().map_err(|e| fail(format!("无法定位当前程序: {e}")))?;
@@ -474,8 +459,6 @@ pub fn restore_previous(previous: &Path) -> UpdateResult<()> {
     Ok(())
 }
 
-/// 延迟后用同一个可执行文件原地重新执行进程，保留原有命令行参数与环境变量。
-/// 网页更新先返回响应，再执行这一步；新进程会重新监听端口。
 pub fn schedule_restart(delay: Duration) {
     std::thread::spawn(move || {
         std::thread::sleep(delay);
@@ -518,7 +501,6 @@ mod tests {
 
     #[test]
     fn download_urls_are_restricted() {
-        // 默认更新源：只接受 GitHub 资产域名。
         assert!(is_allowed_download_url(
             "https://github.com/katriyda/cloudnest/releases/download/v1/x.tar.gz",
             DEFAULT_API_BASE
@@ -539,7 +521,6 @@ mod tests {
             "https://github.com@evil.example/x.tar.gz",
             DEFAULT_API_BASE
         ));
-        // 自建更新源：只接受同一个主机，且 http 仅限本机回环。
         let base = "http://127.0.0.1:9";
         assert!(is_allowed_download_url("http://127.0.0.1:9/asset", base));
         assert!(!is_allowed_download_url("http://10.0.0.5/asset", base));

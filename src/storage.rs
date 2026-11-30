@@ -37,7 +37,6 @@ pub async fn ensure_quota(
     Ok(())
 }
 
-/// 尚未完成的分片上传占用的磁盘额度（按声明的总大小预留）。
 pub async fn pending_upload_bytes(pool: &SqlitePool, owner_id: i64) -> Result<i64, AppError> {
     let pending: i64 =
         sqlx::query_scalar("SELECT COALESCE(SUM(total_size), 0) FROM uploads WHERE user_id = ?")
@@ -47,7 +46,6 @@ pub async fn pending_upload_bytes(pool: &SqlitePool, owner_id: i64) -> Result<i6
     Ok(pending)
 }
 
-/// 已用空间 + 未完成上传预留 + 本次需要都不超过配额。
 pub async fn ensure_quota_with_pending(
     pool: &SqlitePool,
     owner_id: i64,
@@ -150,7 +148,6 @@ pub async fn ensure_folder_path(
     Ok(parent_id)
 }
 
-/// Move a fully written temporary file into user storage and create its metadata row.
 pub async fn store_temp_file(
     state: &AppState,
     owner_id: i64,
@@ -207,7 +204,6 @@ pub async fn store_temp_file(
     }
 }
 
-/// Extract every storage key within a trashed tree (root + descendants).
 pub async fn trash_group_keys(
     pool: &SqlitePool,
     owner_id: i64,

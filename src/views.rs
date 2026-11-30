@@ -25,13 +25,10 @@ pub struct Common {
     pub used_bytes: i64,
     pub quota_bytes: i64,
     pub file_count: i64,
-    /// 顶栏搜索框回填的当前关键词（只在文件页有值）。
     pub search_query: String,
-    /// 带内容哈希的前端资源地址（每次发布都会变化）。
     pub assets: Assets,
 }
 
-/// 提示信息来自 URL 查询参数，只保留可见字符并限制长度，避免被拼接成长篇欺骗文案。
 fn flash_message(value: &str) -> String {
     value
         .chars()
@@ -267,20 +264,16 @@ pub struct AccountPage {
 
 pub struct SettingsPage {
     pub common: Common,
-    /// 当前运行版本与平台。
     pub current_version: String,
     pub update_supported: bool,
     pub platform_label: String,
-    /// 配置文件路径；为空表示当前进程没有可写回的配置文件。
     pub config_path: String,
-    /// 磁盘上保存的值（编辑表单以此为准）。
     pub listen: String,
     pub public_url: String,
     pub secure_cookies: bool,
     pub max_upload_size_mb: u64,
     pub default_quota_gb: i64,
     pub session_days: i64,
-    /// 运行中的监听地址，用于提示“重启后生效”。
     pub running_listen: String,
     pub listen_pending: bool,
     pub data_dir: String,
@@ -347,7 +340,6 @@ pub struct SharePage {
     pub back_url: String,
     pub text_content: String,
     pub text_truncated: bool,
-    /// 该分享设置了下载次数上限：不自动内联预览，避免预览消耗次数或绕过计数。
     pub download_limited: bool,
     pub assets: Assets,
 }

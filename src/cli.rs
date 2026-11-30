@@ -39,53 +39,45 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// 启动 Web 服务
+    #[command(about = "启动 Web 服务")]
     Serve {
-        /// 配置文件路径
-        #[arg(long, short = 'c')]
+        #[arg(long, short = 'c', help = "配置文件路径")]
         config: Option<PathBuf>,
-        /// 覆盖监听地址，例如 0.0.0.0:8080
-        #[arg(long)]
+        #[arg(long, help = "覆盖监听地址，例如 0.0.0.0:8080")]
         listen: Option<String>,
-        /// 覆盖数据目录
-        #[arg(long)]
+        #[arg(long, help = "覆盖数据目录")]
         data_dir: Option<PathBuf>,
     },
-    /// 显示版本
+    #[command(about = "显示版本")]
     Version,
-    /// 显示运行状态
+    #[command(about = "显示运行状态")]
     Status {
-        #[arg(long, short = 'c')]
+        #[arg(long, short = 'c', help = "配置文件路径")]
         config: Option<PathBuf>,
     },
-    /// 检查并更新到最新正式版本
+    #[command(about = "检查并更新到最新正式版本")]
     Update,
-    /// 卸载程序（默认保留用户数据）
+    #[command(about = "卸载程序（默认保留用户数据）")]
     Uninstall {
-        /// 同时删除配置、数据库和用户文件
-        #[arg(long)]
+        #[arg(long, help = "同时删除配置、数据库和用户文件")]
         purge: bool,
-        /// 跳过删除数据的交互确认
-        #[arg(long)]
+        #[arg(long, help = "跳过删除数据的交互确认")]
         yes: bool,
     },
-    /// 备份数据库和用户文件
+    #[command(about = "备份数据库和用户文件")]
     Backup {
-        /// 备份输出目录
-        #[arg(long, short = 'o')]
+        #[arg(long, short = 'o', help = "备份输出目录")]
         output: Option<PathBuf>,
-        #[arg(long, short = 'c')]
+        #[arg(long, short = 'c', help = "配置文件路径")]
         config: Option<PathBuf>,
     },
-    /// 从备份恢复数据（需先停止服务）
+    #[command(about = "从备份恢复数据（需先停止服务）")]
     Restore {
-        /// 备份目录
-        #[arg(long)]
+        #[arg(long, help = "备份目录")]
         from: PathBuf,
-        /// 覆盖现有数据（会先移动到 .bak 目录）
-        #[arg(long)]
+        #[arg(long, help = "覆盖现有数据（会先移动到 .bak 目录）")]
         force: bool,
-        #[arg(long, short = 'c')]
+        #[arg(long, short = 'c', help = "配置文件路径")]
         config: Option<PathBuf>,
     },
 }
@@ -161,7 +153,6 @@ async fn serve(
         cfg.listen
     );
     let state = AppState::with_config_file(cfg, config_path).await?;
-    // 定期清理中断的分片上传（超过 24 小时），避免临时文件长期占用磁盘。
     let cleanup_state = state.clone();
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15 * 60));
@@ -291,7 +282,6 @@ async fn update() -> CliResult<()> {
     let staged = crate::update::stage_release(&release, temp.path(), &service.api_base())
         .map_err(|e| fail(e.to_string()))?;
 
-    // 替换程序前先备份数据库；失败则中止更新。
     let config = Config::load(&default_config_path())?;
     if let Some(path) = crate::update::backup_database(&config.data_dir)
         .await

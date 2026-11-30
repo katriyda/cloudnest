@@ -13,7 +13,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
-/// 同一用户名连续失败 10 次后锁定 15 分钟；记录的是“失败”，成功登录会清零。
 const LOGIN_FAILURE_LIMIT: FailureLimit = FailureLimit::new(10, 900, 900);
 
 fn login_key(username: &str) -> String {
@@ -98,7 +97,6 @@ pub async fn login_submit(
     let username = form.username.trim().to_string();
     let generic_error = "用户名或密码错误".to_string();
 
-    // 超出正常长度的输入直接拒绝，同时保持同样的耗时与文案。
     if username.chars().count() > 64 || form.password.chars().count() > 128 {
         auth::simulate_password_check(form.password.clone()).await?;
         note_login_failure(&state, &username);
@@ -126,7 +124,6 @@ pub async fn login_submit(
             .await?;
 
     let error = match row {
-        // 不存在的账号也执行一次等价 Argon2 计算，避免通过响应时间枚举用户名。
         None => {
             auth::simulate_password_check(form.password.clone()).await?;
             note_login_failure(&state, &username);
@@ -220,7 +217,6 @@ pub async fn setup_submit(
 
     let hash = auth::hash_password(form.password.clone()).await?;
     let now = util::now_ts();
-    // 用单条语句完成“仅当还没有任何用户时创建管理员”，避免并发初始化产生多个管理员。
     let result = sqlx::query(
         "INSERT INTO users (username, password_hash, role, disabled, quota_bytes, created_at)
          SELECT ?, ?, 'admin', 0, 0, ?

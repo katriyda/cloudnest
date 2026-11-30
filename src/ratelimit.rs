@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// Failure budget window for an authentication style check.
 #[derive(Debug, Clone, Copy)]
 pub struct FailureLimit {
     pub max_failures: u32,
@@ -26,8 +25,6 @@ struct Entry {
     blocked_until: i64,
 }
 
-/// Process-local failure tracker used to slow down credential guessing.
-/// Keys are opaque strings such as `login-user:<name>` or `unlock-token:<token>`.
 #[derive(Clone, Default)]
 pub struct RateLimiter {
     inner: Arc<Mutex<HashMap<String, Entry>>>,
@@ -44,15 +41,12 @@ impl RateLimiter {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Seconds left before the key may be tried again, if it is currently blocked.
     pub fn blocked_seconds(&self, key: &str) -> Option<i64> {
         let now = crate::util::now_ts();
         let entry = self.entries().get(key).cloned()?;
         (entry.blocked_until > now).then(|| entry.blocked_until - now)
     }
 
-    /// Record one failed attempt. Returns the number of seconds the key is
-    /// blocked for once the budget is exhausted.
     pub fn record_failure(&self, key: &str, limit: FailureLimit) -> Option<i64> {
         let now = crate::util::now_ts();
         let mut map = self.entries();
@@ -83,7 +77,6 @@ impl RateLimiter {
         None
     }
 
-    /// Clear the failure budget after a successful check.
     pub fn reset(&self, key: &str) {
         let _ = self.entries().remove(key);
     }

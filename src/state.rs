@@ -13,11 +13,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub files_root: PathBuf,
     pub tmp_dir: PathBuf,
-    /// 在线更新服务：检查版本、下载校验与互斥锁。
     pub updates: UpdateService,
-    /// 登录与分享密码的失败计数（进程内）。
     pub limits: RateLimiter,
-    /// 限制同时进行的 Argon2 校验数量，避免未认证请求耗尽 CPU。
     pub password_gate: Arc<Semaphore>,
     config: Arc<RwLock<Arc<Config>>>,
     config_path: Option<Arc<PathBuf>>,
@@ -28,7 +25,6 @@ impl AppState {
         Self::build(config, None).await
     }
 
-    /// 启动时带上配置文件路径，网页设置与在线更新才能保存/替换。
     pub async fn with_config_file(
         config: Config,
         config_path: impl Into<PathBuf>,
@@ -62,7 +58,6 @@ impl AppState {
         })
     }
 
-    /// 当前生效配置的快照。读取后不再随热更新变化，保证单次请求内行为一致。
     pub fn config(&self) -> Arc<Config> {
         self.config
             .read()
@@ -70,7 +65,6 @@ impl AppState {
             .clone()
     }
 
-    /// 热更新生效配置（不修改磁盘文件）。
     pub fn replace_config(&self, config: Config) {
         let mut guard = self
             .config
@@ -79,7 +73,6 @@ impl AppState {
         *guard = Arc::new(config);
     }
 
-    /// 占用一个密码校验槽位；最多等待 2 秒，仍然繁忙时返回 None（调用方返回 429）。
     pub async fn password_slot(&self) -> Option<tokio::sync::SemaphorePermit<'_>> {
         tokio::time::timeout(
             std::time::Duration::from_secs(2),

@@ -16,7 +16,6 @@ use serde::Deserialize;
 use sqlx::FromRow;
 
 const UNLOCK_LIFETIME: i64 = 12 * 60 * 60;
-/// 同一分享连续 5 次密码错误后锁定 10 分钟，成功解锁清零。
 const UNLOCK_FAILURE_LIMIT: FailureLimit = FailureLimit::new(5, 600, 600);
 
 fn unlock_key(token: &str) -> String {
@@ -91,7 +90,6 @@ async fn load_share(state: &AppState, token: &str) -> Result<ShareRecord, AppErr
     record.ok_or_else(|| AppError::NotFound("分享链接不存在或已被取消".to_string()))
 }
 
-/// Host 头只允许字母、数字、点、短横线、冒号和 IPv6 方括号。
 fn host_is_safe(host: &str) -> bool {
     !host.is_empty()
         && host.len() <= 255
@@ -105,8 +103,6 @@ pub(crate) fn share_url(state: &AppState, headers: &HeaderMap, token: &str) -> S
     if let Some(public_url) = &config.public_url {
         return format!("{public_url}/s/{token}");
     }
-    // 未配置 public_url 时只能参考 Host 头；先校验字符集，避免被注入伪造域名。
-    // 头值不合法时回退到相对路径，管理员应配置 public_url 才能获得绝对链接。
     let host = headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
@@ -462,7 +458,6 @@ pub async fn public_page(
     let back_url = String::new();
     let mut text_content = String::new();
     let mut text_truncated = false;
-    // 限次分享不自动加载任何文件内容，避免预览绕过下载次数限制。
     let download_limited = record.max_downloads.is_some();
 
     if record.is_dir != 0 {
@@ -814,7 +809,6 @@ async fn public_raw_file(
 ) -> Result<Response, AppError> {
     ensure_unlocked(state, record, headers).await?;
     let file = load_public_file(state, record, file_id).await?;
-    // 内联原始内容同样是一次完整的内容获取，必须计入下载次数，否则限次分享可被绕过。
     increment_download(state, record).await?;
     crate::routes::files::serve_owned_file(state, record.owner_id, &file, true, headers).await
 }

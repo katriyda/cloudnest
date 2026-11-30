@@ -17,13 +17,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use tower_http::trace::TraceLayer;
 
-// 静态资源本体、内容哈希地址与缓存策略都在 crate::assets 中维护。
-
-/// 非上传接口的请求体上限。表单/JSON 提取器会整体缓冲请求体，必须保持很小，
-/// 否则未认证接口（例如 /login）可被超大请求体耗尽内存。
 const FORM_BODY_BYTES: usize = 1024 * 1024;
 
-/// 仅对 multipart 上传接口放宽到配置值（流式读取）；分片接口由路由级 16 MiB 覆盖。
 async fn body_limits(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let limit = if request.uri().path() == "/files/upload" {
         state.config().max_upload_bytes() as usize
@@ -38,13 +33,11 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(root))
         .route("/healthz", get(health))
-        // 当前版本：/static/v/<内容哈希>/…，可以长期缓存。
         .route("/static/v/{version}/{file}", get(asset_versioned))
         .route(
             "/static/v/{version}/fonts/{file}",
             get(asset_font_versioned),
         )
-        // 旧固定地址：保留临时跳转，兼容升级前缓存的旧页面。
         .route("/static/{file}", get(asset_legacy))
         .route("/static/fonts/{file}", get(asset_font_legacy))
         .route(
@@ -187,10 +180,6 @@ async fn security_headers(State(state): State<AppState>, req: Request, next: Nex
         HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
     );
     if needs_no_store {
-        // 页面与接口响应绝不允许被浏览器或中间缓存复用。
-        // 除标准的 no-store 外，再补上 HTTP/1.0 时代的 Pragma/Expires，
-        // 以及 Cloudflare 等 CDN 会优先识别的 CDN-Cache-Control，
-        // 覆盖那些会忽略 no-store 的旧浏览器、企业代理与 CDN。
         headers.insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store, no-cache, max-age=0, must-revalidate"),
@@ -231,7 +220,6 @@ async fn health(State(state): State<AppState>) -> Response {
     }
 }
 
-/// 版本匹配：按内容哈希长期缓存。版本不匹配（旧页面/旧缓存引用）：跳回当前地址。
 async fn asset_versioned(
     Path((version, file)): Path<(String, String)>,
     headers: HeaderMap,
@@ -252,8 +240,6 @@ async fn asset_font_versioned(
     }
 }
 
-// 升级前缓存的旧 HTML 只会引用固定地址；这里始终跳转到带内容哈希的当前版本，
-// 跳转响应本身 no-store，避免中间缓存把这个地址也缓存住。
 async fn asset_legacy(Path(file): Path<String>) -> Response {
     match assets::lookup(&file) {
         Some(asset) => assets::redirect_to(asset.url()),

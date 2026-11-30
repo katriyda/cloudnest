@@ -1,4 +1,3 @@
-// CloudNest client — Alpine.js components + htmx bridge + upload pipeline.
 (function () {
   'use strict';
 
@@ -68,7 +67,6 @@
     });
   });
 
-  // Destructive actions go through the in-page confirm dialog instead of window.confirm().
   document.addEventListener('submit', function (event) {
     var form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
@@ -84,7 +82,6 @@
     }
   }, true);
 
-  // Copy-to-clipboard buttons (delegated: share rows are re-rendered on navigation).
   var copyReset = new WeakMap();
   document.addEventListener('click', async function (event) {
     var btn = event.target && event.target.closest && event.target.closest('[data-copy]');
@@ -115,7 +112,6 @@
     if (panel) panel.hidden = true;
   });
 
-  // Flash messages auto-dismiss; Alpine only owns the shell state.
   document.querySelectorAll('[data-toast]').forEach(function (toast) {
     var close = toast.querySelector('[data-toast-close]');
     function hide() {
@@ -127,7 +123,6 @@
     setTimeout(hide, 4200);
   });
 
-  // Modal host: htmx swaps dialog markup into #modal, then we open the overlay.
   var modal = $('#modal');
   var returnFocus = null;
   function openModal() {
@@ -162,8 +157,6 @@
       if (event.key === 'Escape' && modal.classList.contains('is-open')) closeModal();
     });
     document.body.addEventListener('htmx:after:swap', function () {
-      // 任何局部刷新后都以 #modal 的实际内容为准：有内容就保证打开，
-      // 空内容就关闭。不能按 HTML 做去重，否则连续打开同一个弹窗会打不开。
       var html = modal.innerHTML.trim();
       if (html === '') {
         if (modal.classList.contains('is-open')) closeModal();
@@ -175,7 +168,6 @@
     document.body.addEventListener('htmx:response:error', closeModal);
   }
 
-  // Upload: multipart below the threshold, resumable 4 MiB chunks above it.
   var pageData = $('#page-data');
   if (pageData && pageData.dataset.page === 'files') {
     var uploadUrl = pageData.dataset.uploadUrl || '/files/upload';
@@ -189,7 +181,6 @@
     var CHUNK_SIZE = 4 * 1024 * 1024;
     var CHUNKED_THRESHOLD = 16 * 1024 * 1024;
 
-    // 当前文件夹由 #page-data 提供；页面切换后重新读取，避免使用过期值。
     function currentParentId() {
       var node = $('#page-data');
       return (node && node.dataset.parentId) || '0';
@@ -359,7 +350,6 @@
       });
     }
 
-    // 事件委托：htmx 局部刷新会替换整个列表，直接绑定在元素上的监听器会随之失效。
     document.addEventListener('change', function (event) {
       var input = event.target;
       if (!input || input.type !== 'file' || typeof input.matches !== 'function') return;
@@ -405,7 +395,6 @@
     });
   }
 
-  // Site settings: online update flow.
   if (pageData && pageData.dataset.page === 'settings') {
     var updatePanel = $('#update-panel');
     var updateState = $('#update-state');

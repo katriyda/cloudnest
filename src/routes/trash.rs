@@ -127,7 +127,6 @@ pub async fn restore(
         None
     };
 
-    // Resolve a name collision at the destination.
     let names = storage::active_names(&state.pool, user.0.id, target_parent.unwrap_or(0)).await?;
     let final_name = if names.contains(&name) {
         util::unique_name(&name, &names)

@@ -55,7 +55,6 @@ pub fn format_datetime_local(ts: i64) -> String {
     }
 }
 
-/// Parse a value from an <input type="datetime-local"> in the server's local timezone.
 pub fn parse_local_datetime(value: &str) -> Option<i64> {
     let value = value.trim();
     if value.is_empty() {
@@ -99,7 +98,6 @@ pub fn sanitize_filename(raw: &str) -> Result<String, AppError> {
     Ok(out)
 }
 
-/// Split a browser supplied relative folder path into safe components.
 pub fn sanitize_relative_components(raw: &str) -> Result<Vec<String>, AppError> {
     let mut parts = Vec::new();
     for part in raw.split(['/', '\\']) {
@@ -244,7 +242,6 @@ pub fn extension_label(name: &str) -> String {
 }
 
 pub fn hue_for(name: &str) -> u32 {
-    // Stable, muted color selection per extension.
     let mut hash: u32 = 0;
     for b in name.bytes() {
         hash = hash.wrapping_mul(31).wrapping_add(b as u32);
@@ -270,7 +267,6 @@ pub fn content_disposition(kind: &str, name: &str) -> String {
     )
 }
 
-/// Parse a single HTTP byte range. Returns inclusive (start,end) clamped to the resource.
 pub fn parse_range(header: &str, size: u64) -> Option<(u64, u64)> {
     let rest = header.trim().strip_prefix("bytes=")?;
     let range = rest.split(',').next()?.trim();
@@ -301,9 +297,6 @@ pub fn parse_range(header: &str, size: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
-/// 登录后的跳转目标必须是本站相对路径。
-/// 显式拒绝协议相对形式（`//host`）、反斜杠（浏览器会把 `\` 归一为 `/`，
-/// `/\evil.example` 会被解析成 `//evil.example`）、控制字符与非法 URI。
 pub fn safe_next(next: Option<&str>) -> String {
     const FALLBACK: &str = "/files";
     let Some(value) = next else {
@@ -316,8 +309,6 @@ pub fn safe_next(next: Option<&str>) -> String {
     value.to_string()
 }
 
-/// 仅接受本站相对路径：必须是单个前导 \`/\`，不含反斜杠、空白或控制字符，
-/// 百分号转义必须完整，且能被 http::Uri 解析为 path（不能带 scheme/authority）。
 fn relative_path_ok(value: &str) -> bool {
     if !value.starts_with('/') || value.starts_with("//") || value.contains('\\') {
         return false;
@@ -346,7 +337,6 @@ fn relative_path_ok(value: &str) -> bool {
     }
 }
 
-/// 分享提取密码的最小长度；空值表示不设密码。
 pub fn share_password_valid(password: &str) -> Result<(), AppError> {
     let len = password.chars().count();
     if len < 6 {

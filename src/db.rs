@@ -42,7 +42,6 @@ pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<()
     Ok(())
 }
 
-/// Server secret used for signed share unlock cookies. Generated once and stored in SQLite.
 pub async fn server_secret(pool: &SqlitePool) -> Result<String, sqlx::Error> {
     if let Some(secret) = get_setting(pool, "server_secret").await? {
         return Ok(secret);

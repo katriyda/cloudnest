@@ -262,7 +262,6 @@ async fn setup_login_and_file_lifecycle() {
     let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(&bytes[..], b"hello cloudnest");
 
-    // Range requests
     let response = t
         .app
         .clone()
@@ -375,7 +374,6 @@ async fn setup_login_and_file_lifecycle() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
 
-    // Delete again, then permanently remove it.
     let response = send(
         &t.app,
         Method::POST,
@@ -540,8 +538,6 @@ async fn chunked_upload_above_cloudflare_body_limit() {
     let t = test_app().await;
     let (cookie, csrf) = setup_admin(&t).await;
 
-    // Cloudflare 免费版限制单个请求体 100 MB；这里上传超过 100 MiB 的文件，
-    // 确认前端分片通道使用的接口不依赖单个大请求，且拼接后的内容完整。
     const CHUNK: usize = 4 * 1024 * 1024;
     let total: usize = 101 * 1024 * 1024 + 12345;
 
@@ -569,7 +565,6 @@ async fn chunked_upload_above_cloudflare_body_limit() {
     while offset < total {
         let len = CHUNK.min(total - offset);
         let mut chunk = vec![0u8; len];
-        // 每片写入当前偏移，既能验证顺序，也避免整块重复数据掩盖错位。
         chunk[..8].copy_from_slice(&(offset as u64).to_le_bytes());
         hasher.update(&chunk);
 
@@ -754,7 +749,6 @@ async fn password_share_and_download_limits() {
     assert_eq!(response.status(), StatusCode::OK);
     assert!(body_text(response).await.contains("提取密码"));
 
-    // 未输入提取密码时，直链下载与原始内容都必须被拒绝（不能绕过密码）。
     let response = send(
         &t.app,
         Method::GET,
@@ -930,8 +924,6 @@ async fn quota_is_enforced() {
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
 }
 
-// ---- 网页设置与在线更新 ----
-
 type FakeRoutes = Vec<(String, u16, Vec<u8>)>;
 
 async fn fake_server<F>(build: F) -> String
@@ -1062,7 +1054,6 @@ async fn settings_page_hot_reloads_and_validates() {
     assert!(html.contains("版本更新"), "update panel");
     assert!(html.contains(cloudnest::cli::VERSION), "current version");
 
-    // 非法地址必须被拒绝，且不能写坏配置文件。
     let response = send(
         &t.app,
         Method::POST,
@@ -1082,7 +1073,6 @@ async fn settings_page_hot_reloads_and_validates() {
     let file = std::fs::read_to_string(t.state.config_path().expect("config path")).unwrap();
     assert!(!file.contains("ftp://invalid.example"));
 
-    // 合法保存：写入文件并立即热更新。
     let response = send(
         &t.app,
         Method::POST,
@@ -1126,7 +1116,6 @@ async fn settings_page_hot_reloads_and_validates() {
     );
     assert_eq!(running.listen, "127.0.0.1:0", "listen needs a restart");
 
-    // 热更新后的默认配额直接作用于新账户。
     let response = send(
         &t.app,
         Method::POST,
@@ -1152,7 +1141,6 @@ async fn settings_page_hot_reloads_and_validates() {
         "new user uses reloaded default quota"
     );
 
-    // 上传上限热更新后，请求体限制也立即收紧（这里用表单解析器验证 413）。
     let big = "x".repeat(1_100_000);
     let response = send(
         &t.app,
@@ -1209,7 +1197,6 @@ async fn update_check_and_staging_via_local_api() {
     t.state.updates.set_api_base(base);
     let (cookie, _csrf) = setup_admin(&t).await;
 
-    // 版本接口只对管理员开放，避免向匿名访问者泄露版本信息。
     let response = send(
         &t.app,
         Method::GET,
@@ -1403,8 +1390,6 @@ async fn settings_and_update_are_admin_only() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
-// ---- 安全回归测试（限流、限次、重定向、请求体、密码强度） ----
-
 async fn create_share_for(
     t: &TestApp,
     cookie: &str,
@@ -1469,7 +1454,6 @@ async fn login_is_rate_limited_after_repeated_failures() {
         "retry-after header"
     );
 
-    // 其他用户名不受影响，避免一个账号拖垮所有人的登录。
     let response = send(
         &t.app,
         Method::POST,
@@ -1548,7 +1532,6 @@ async fn raw_content_counts_towards_download_limit() {
     .await;
     let token = create_share_for(&t, &cookie, &csrf, file_id, None, Some("1")).await;
 
-    // 限次分享页面不自动内联内容，避免预览绕过计数。
     let response = send(
         &t.app,
         Method::GET,
@@ -1566,7 +1549,6 @@ async fn raw_content_counts_towards_download_limit() {
         "content must not be rendered for limited shares"
     );
 
-    // raw 通道同样计入次数：第一次 200，第二次被拒。
     let response = send(
         &t.app,
         Method::GET,
@@ -1667,8 +1649,6 @@ async fn oversized_form_body_is_rejected() {
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
 
-// ---- 前端资源版本化与缓存策略回归测试 ----
-
 fn header_text(response: &Response, name: header::HeaderName) -> String {
     response
         .headers()
@@ -1694,7 +1674,6 @@ async fn pages_reference_versioned_assets_and_forbid_caching() {
     );
     let html = body_text(response).await;
 
-    // 页面必须始终回源，否则旧 HTML 会一直引用旧资源地址。
     assert!(
         cache_control.contains("no-store"),
         "cache-control: {cache_control}"
@@ -1707,7 +1686,6 @@ async fn pages_reference_versioned_assets_and_forbid_caching() {
     assert_eq!(expires, "Thu, 01 Jan 1970 00:00:00 GMT");
     assert_eq!(cdn, "no-store");
 
-    // 页面里的资源地址带内容哈希，升级后不会再命中旧 URL。
     let css = format!("/static/v/{version}/app.css");
     assert!(html.contains(&css), "versioned css url missing");
     assert!(html.contains(&format!("/static/v/{version}/app.js")));
@@ -1721,14 +1699,11 @@ async fn pages_reference_versioned_assets_and_forbid_caching() {
     );
 }
 
-// ---- 前端交互相关的服务端约定回归测试 ----
-
 #[tokio::test]
 async fn account_page_shows_flash_and_keeps_search_query() {
     let t = test_app().await;
     let (cookie, _csrf) = setup_admin(&t).await;
 
-    // 修改密码后会跳回 /account?ok=…，页面必须把提示渲染出来（否则用户以为没生效）。
     let response = send(
         &t.app,
         Method::GET,
@@ -1756,7 +1731,6 @@ async fn account_page_shows_flash_and_keeps_search_query() {
     let html = body_text(response).await;
     assert!(html.contains("toast-err"), "account error flash missing");
 
-    // 顶栏搜索框要回填当前关键词，方便用户看到并继续修改搜索条件。
     let response = send(
         &t.app,
         Method::GET,
@@ -1773,7 +1747,6 @@ async fn account_page_shows_flash_and_keeps_search_query() {
         "search input must keep the current query"
     );
 
-    // 文件页必须提供上传脚本依赖的 page-data 与上传入口标记。
     assert!(html.contains("id=\"page-data\""), "page-data missing");
     assert!(
         html.contains("data-file-input"),
@@ -1807,7 +1780,6 @@ async fn versioned_assets_are_immutable_and_support_etag_revalidation() {
     let html = body_text(response).await;
     assert!(html.contains(":root"), "app.css body served");
 
-    // 带 If-None-Match 的再次请求走 304，避免重复传输。
     let request = Request::builder()
         .uri(format!("/static/v/{version}/app.css"))
         .header(header::IF_NONE_MATCH, &etag)
@@ -1819,7 +1791,6 @@ async fn versioned_assets_are_immutable_and_support_etag_revalidation() {
     let body = to_bytes(response.into_body(), 64).await.unwrap();
     assert!(body.is_empty(), "304 must not carry a body");
 
-    // 字体同样按内容哈希提供。
     let response = send(
         &t.app,
         Method::GET,
@@ -1839,7 +1810,6 @@ async fn legacy_and_outdated_asset_urls_redirect_to_current_version() {
     let version = cloudnest::assets::ASSET_VERSION;
     let current = format!("/static/v/{version}/app.js");
 
-    // 升级前缓存的旧 HTML 只会请求固定地址：必须跳到当前版本，且跳转不可缓存。
     let response = send(
         &t.app,
         Method::GET,
@@ -1868,7 +1838,6 @@ async fn legacy_and_outdated_asset_urls_redirect_to_current_version() {
         format!("/static/v/{version}/fonts/ibm-plex-mono-latin-500-normal.woff2")
     );
 
-    // 旧版本号（例如浏览器还留着上一版页面）也回到当前版本，不会 404。
     let response = send(
         &t.app,
         Method::GET,
@@ -1881,7 +1850,6 @@ async fn legacy_and_outdated_asset_urls_redirect_to_current_version() {
     assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(header_text(&response, header::LOCATION), current);
 
-    // 未知资源仍然 404，避免把任意路径都当成跳转。
     let response = send(
         &t.app,
         Method::GET,
@@ -1995,7 +1963,6 @@ async fn mcp_discover_and_tools_list() {
     ] {
         assert!(names.contains(&expected.to_string()), "missing {expected}");
     }
-    // Streamable HTTP 客户端一定会解析 inputSchema 根部的 object。
     for tool in &tools {
         assert_eq!(tool["inputSchema"]["type"], "object");
     }
@@ -2007,7 +1974,6 @@ async fn mcp_tools_drive_file_lifecycle() {
     let (cookie, _csrf) = setup_admin(&t).await;
     let token = session_token(&cookie);
 
-    // 写文件
     let args = json!({"path": "/mcp/hello.md", "content": "# hello from mcp"});
     let body = mcp_request(
         "tools/call",
@@ -2027,7 +1993,6 @@ async fn mcp_tools_drive_file_lifecycle() {
     assert!(value["result"]["isError"].is_null(), "write_file: {value}");
     assert_eq!(value["result"]["structuredContent"]["created"], true);
 
-    // 列出目录
     let body = mcp_request(
         "tools/call",
         Some("list_files".to_string()),
@@ -2050,7 +2015,6 @@ async fn mcp_tools_drive_file_lifecycle() {
     assert_eq!(entries[0]["name"], "hello.md");
     assert_eq!(entries[0]["path"], "/mcp/hello.md");
 
-    // 读取内容
     let body = mcp_request(
         "tools/call",
         Some("read_file".to_string()),
@@ -2071,7 +2035,6 @@ async fn mcp_tools_drive_file_lifecycle() {
     );
     assert_eq!(value["result"]["structuredContent"]["truncated"], false);
 
-    // 重复写入必须显式 overwrite
     let body = mcp_request(
         "tools/call",
         Some("write_file".to_string()),
@@ -2104,7 +2067,6 @@ async fn mcp_tools_drive_file_lifecycle() {
     let (_, value) = mcp_json(response).await;
     assert_eq!(value["result"]["structuredContent"]["created"], false);
 
-    // 创建分享链接
     let body = mcp_request(
         "tools/call",
         Some("create_share".to_string()),
@@ -2141,7 +2103,6 @@ async fn mcp_tools_drive_file_lifecycle() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(body_text(response).await, "# v2");
 
-    // 移动后再删除
     let body = mcp_request(
         "tools/call",
         Some("move_path".to_string()),
@@ -2174,7 +2135,6 @@ async fn mcp_tools_drive_file_lifecycle() {
     let (_, value) = mcp_json(response).await;
     assert!(value["result"]["structuredContent"]["trash_group"].is_string());
 
-    // 回收站里能找到
     let body = mcp_request(
         "tools/call",
         Some("list_files".to_string()),
@@ -2223,7 +2183,6 @@ async fn mcp_rejects_bad_auth_headers_and_version() {
     let (cookie, _csrf) = setup_admin(&t).await;
     let token = session_token(&cookie);
 
-    // 只有 Cookie 没有 Bearer：必须 401，避免把网页会话暴露给跨站请求。
     let body = mcp_request("tools/list", None, json!({}));
     let builder = Request::builder()
         .method(Method::POST)
@@ -2236,7 +2195,6 @@ async fn mcp_rejects_bad_auth_headers_and_version() {
     let response = t.app.clone().oneshot(request).await.expect("response");
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    // 错误令牌
     let response = mcp_post(
         &t.app,
         Some("nope".to_string()),
@@ -2247,7 +2205,6 @@ async fn mcp_rejects_bad_auth_headers_and_version() {
     .await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    // 缺少版本头 → -32020
     let builder = Request::builder()
         .method(Method::POST)
         .uri("/mcp")
@@ -2260,7 +2217,6 @@ async fn mcp_rejects_bad_auth_headers_and_version() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(value["error"]["code"], -32020, "missing version: {value}");
 
-    // 不支持的版本 → -32022
     let mut body = body.clone();
     body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2025-11-25");
     let builder = Request::builder()
@@ -2277,7 +2233,6 @@ async fn mcp_rejects_bad_auth_headers_and_version() {
     assert_eq!(value["error"]["code"], -32022, "bad version: {value}");
     assert_eq!(value["error"]["data"]["supported"][0], "2026-07-28");
 
-    // Mcp-Method 与 body 不一致 → -32020
     let body = mcp_request("tools/list", None, json!({}));
     let builder = Request::builder()
         .method(Method::POST)
@@ -2292,7 +2247,6 @@ async fn mcp_rejects_bad_auth_headers_and_version() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(value["error"]["code"], -32020, "method mismatch: {value}");
 
-    // 未知工具 → -32602
     let body = mcp_request(
         "tools/call",
         Some("rm_rf".to_string()),
@@ -2310,14 +2264,12 @@ async fn mcp_rejects_bad_auth_headers_and_version() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(value["error"]["code"], -32602, "unknown tool: {value}");
 
-    // 未实现的方法 → 404 + -32601
     let body = mcp_request("resources/list", None, json!({}));
     let response = mcp_post(&t.app, Some(token), "resources/list", None, body).await;
     let (status, value) = mcp_json(response).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(value["error"]["code"], -32601, "unknown method: {value}");
 
-    // 非本站 Origin 被拒绝（防 DNS rebinding）
     let body = mcp_request("tools/list", None, json!({}));
     let builder = Request::builder()
         .method(Method::POST)

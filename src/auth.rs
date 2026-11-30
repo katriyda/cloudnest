@@ -156,8 +156,6 @@ pub fn cookie_header(
     cookie
 }
 
-/// 读取会话 Cookie：同名 Cookie 出现多个不同值时按失败处理，避免 Cookie tossing
-/// （例如同一父域下的其他子域注入同名 Cookie）劫持会话。
 pub fn get_session_cookie(headers: &HeaderMap) -> Option<String> {
     let header = headers.get(header::COOKIE)?.to_str().ok()?;
     let mut found: Option<String> = None;
@@ -210,7 +208,6 @@ pub async fn hash_password(password: String) -> Result<String, AppError> {
     .map_err(|e| AppError::Internal(format!("密码哈希任务失败: {e}")))?
 }
 
-/// 对不存在的账号也执行一次等价的 Argon2 计算，抹平登录响应时间差异。
 pub async fn simulate_password_check(password: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || {
         let hash = dummy_password_hash();
@@ -223,7 +220,6 @@ pub async fn simulate_password_check(password: String) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 预热用于时序对齐的 Argon2 哈希，避免首次“账号不存在”请求明显偏慢。
 pub fn warm_password_dummy() {
     let _ = dummy_password_hash();
 }
@@ -277,7 +273,6 @@ pub fn require_csrf(user: &SessionUser, token: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Signed value proving the visitor entered the share password.
 pub async fn share_unlock_value(pool: &SqlitePool, token: &str, password_hash: &str) -> String {
     let secret = crate::db::server_secret(pool).await.unwrap_or_default();
     let mut hasher = Sha256::new();

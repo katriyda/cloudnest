@@ -104,7 +104,6 @@ pub struct FolderDialogQuery {
     pub parent_id: Option<i64>,
 }
 
-/// 前端每片 4 MiB；这里留出余量，同时远低于 Cloudflare 免费版 100 MB 的请求体上限。
 pub const MAX_CHUNK_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -1059,7 +1058,6 @@ pub async fn upload_init(
         .ok_or_else(|| AppError::NotFound("目标文件夹不存在".to_string()))?;
     let components = util::sanitize_relative_components(&form.path)?;
     let filename = util::sanitize_filename(&form.name)?;
-    // 未完成的分片上传也计入配额，避免通过大量并发上传绕过配额占满磁盘。
     storage::ensure_quota_with_pending(&state.pool, user.0.id, user.0.quota_bytes, form.size)
         .await?;
     let token = auth::random_token(24);
@@ -1160,7 +1158,6 @@ pub async fn upload_chunk(
         .execute(&state.pool)
         .await?;
     if updated.rows_affected() == 0 {
-        // 进度没有抢到就不要把这一片留在临时文件里，否则续传数据会错位。
         let _ = file.set_len(upload.received as u64).await;
         return Err(AppError::BadRequest(
             "多个上传同时进行，请稍后重试".to_string(),

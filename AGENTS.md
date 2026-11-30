@@ -14,4 +14,5 @@ CloudNest：单二进制 + SQLite 的个人云盘。Rust（axum + askama）、ht
 
 - 版本只改 `Cargo.toml` 的 `version`，并同步 README 与更新说明。
 - 改完跑 `cargo fmt`、`cargo clippy -- -D warnings`、`cargo test`；动前端再跑 `tests/e2e`。
-- 注释与文档用简体中文；不提交 `*.log`、`target/`、`.dev/`、`node_modules/`。
+- 不写注释：代码里不放 `//`、`///`、`//!`、`/* */`，HTML / CSS / JS / Shell 同样不加注释；语义靠命名与结构表达，文档写进 `README.md` 或 `docs/`。
+- 提交信息、README 与 `docs/` 文档用简体中文；不提交 `*.log`、`target/`、`.dev/`、`node_modules/`。

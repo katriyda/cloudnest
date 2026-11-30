@@ -1,25 +1,4 @@
 #!/usr/bin/env bash
-#
-# CloudNest 一键安装脚本（Linux x86_64 / aarch64）
-#
-# 联网安装：
-#   curl -fsSL https://raw.githubusercontent.com/katriyda/cloudnest/main/scripts/install.sh | sudo bash
-#
-# 从发布包安装（无需联网）：
-#   tar -xzf cloudnest-linux-x86_64.tar.gz
-#   sudo bash ./install.sh
-#
-# 环境变量：
-#   CLOUDNEST_VERSION   指定版本号（如 1.2.3 或 v1.2.3），默认 latest
-#   CLOUDNEST_REPO      覆盖 GitHub 仓库，默认 katriyda/cloudnest
-#
-# 安装位置：
-#   /opt/cloudnest/cloudnest                    主程序
-#   /etc/cloudnest/config.toml                 配置文件（已存在时保留）
-#   /var/lib/cloudnest/                        数据目录
-#   /etc/systemd/system/cloudnest.service     systemd 服务
-#
-# 依赖：bash、curl 或 wget、tar、sha256sum（或 shasum）、systemd。
 
 set -eo pipefail
 umask 077
@@ -276,14 +255,9 @@ ensure_user() {
 }
 
 install_layout() {
-    # 程序目录与配置目录对服务用户组可写：
-    # - 程序目录用于网页「版本更新」替换二进制；
-    # - 配置目录用于网页「站点设置」原子写回 config.toml。
-    # 目录属主仍为 root，仅服务用户组获得写权限。
     install -d -m 0770 -o root -g "$SERVICE_USER" "$INSTALL_DIR"
     install -d -m 0770 -o root -g "$SERVICE_USER" "$CONFIG_DIR"
     install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR"
-    # 升级已有安装时同步补齐权限。
     chown root:"$SERVICE_USER" "$INSTALL_DIR" "$CONFIG_DIR"
     chmod 0770 "$INSTALL_DIR" "$CONFIG_DIR"
 }
@@ -295,8 +269,6 @@ install_binary() {
 
 install_config() {
     if [ -f "$CONFIG_FILE" ]; then
-        # 网页保存采用同目录临时文件 + 改名，服务用户需要对目录有写权限；
-        # 配置文件本身保持 root 属主、服务用户组可读。
         chown root:"$SERVICE_USER" "$CONFIG_FILE"
         chmod 0640 "$CONFIG_FILE"
         log "配置文件已存在，保留现有配置：$CONFIG_FILE"

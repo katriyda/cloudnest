@@ -16,21 +16,13 @@ impl std::error::Error for ConfigError {}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Listen address, e.g. "0.0.0.0:8080".
     pub listen: String,
-    /// Directory holding the database and user files.
     pub data_dir: PathBuf,
-    /// Public base URL, e.g. "https://drive.example.com".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub public_url: Option<String>,
-    /// Add the Secure attribute to cookies. Enable when serving over HTTPS.
     pub secure_cookies: bool,
-    /// Maximum size of a single non-chunked HTTP request body, in MiB.
-    /// Larger files use the 4 MiB chunked upload channel from the web UI.
     pub max_upload_size_mb: u64,
-    /// Default quota for newly created users, in GiB. 0 means unlimited.
     pub default_quota_gb: i64,
-    /// Session lifetime in days.
     pub session_days: i64,
 }
 
@@ -56,8 +48,6 @@ impl Config {
         Ok(config)
     }
 
-    /// 只读取配置文件并校验，不应用环境变量覆盖。
-    /// 网页设置需要区分“文件里写的值”和“实际运行的生效值”，因此单独提供此入口。
     pub fn load_raw(path: &Path) -> Result<Self, ConfigError> {
         let config = if path.exists() {
             let raw = std::fs::read_to_string(path)
@@ -70,7 +60,6 @@ impl Config {
         Ok(config)
     }
 
-    /// 原子地写回配置文件。网页保存时整份重写，文件中的手工注释不会保留。
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
         let body = toml::to_string_pretty(self)
             .map_err(|e| ConfigError(format!("生成配置内容失败: {e}")))?;
@@ -98,7 +87,6 @@ impl Config {
         match std::fs::rename(&tmp, path) {
             Ok(()) => Ok(()),
             Err(first_err) => {
-                // Windows 上目标存在时重命名可能失败；退化为先删除再改名。
                 if path.exists()
                     && std::fs::remove_file(path).is_ok()
                     && std::fs::rename(&tmp, path).is_ok()
@@ -114,7 +102,6 @@ impl Config {
         }
     }
 
-    /// 校验用户可编辑字段，返回面向用户的中文错误信息。
     pub fn validate(&self) -> Result<(), ConfigError> {
         if self.listen.is_empty() {
             return Err(ConfigError("监听地址不能为空".to_string()));
@@ -158,7 +145,6 @@ impl Config {
         Ok(())
     }
 
-    /// 列出被环境变量覆盖的字段名，用于在网页上提示“以环境变量为准”。
     pub fn env_overrides() -> Vec<&'static str> {
         let mut fields = Vec::new();
         for (var, field) in [
