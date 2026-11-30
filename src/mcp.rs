@@ -61,9 +61,8 @@ pub async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Byt
         );
     }
 
-    let user = match authenticate(&state, &headers).await {
-        Ok(user) => user,
-        Err(response) => return response,
+    let Some(user) = authenticate(&state, &headers).await else {
+        return unauthorized();
     };
 
     let request: Value = match serde_json::from_slice(&body) {
@@ -142,14 +141,11 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
     (!token.is_empty()).then(|| token.to_string())
 }
 
-async fn authenticate(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<auth::SessionUser, Response> {
-    let token = bearer_token(headers).ok_or_else(unauthorized)?;
+async fn authenticate(state: &AppState, headers: &HeaderMap) -> Option<auth::SessionUser> {
+    let token = bearer_token(headers)?;
     match auth::load_session(&state.pool, &token).await {
-        Ok(auth::CurrentUser(user)) => Ok(user),
-        Err(_) => Err(unauthorized()),
+        Ok(auth::CurrentUser(user)) => Some(user),
+        Err(_) => None,
     }
 }
 
