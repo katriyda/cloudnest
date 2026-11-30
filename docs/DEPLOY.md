@@ -129,7 +129,7 @@ sudo systemctl restart cloudnest.service
 
 ## 5. 反向代理
 
-建议将 CloudNest 绑定在回环地址，由反向代理终止 TLS。完整示例见 [README.md](../README.md#反向代理与-https)。
+建议将 CloudNest 绑定在回环地址，由反向代理终止 TLS。
 
 ### Caddy
 
@@ -278,7 +278,17 @@ sudo /opt/cloudnest/cloudnest uninstall           # 保留配置与数据
 sudo /opt/cloudnest/cloudnest uninstall --purge   # 删除配置与数据，不可恢复
 ```
 
-手动卸载步骤见 [README.md](../README.md#卸载)。
+CLI 不可用时可手动执行：
+
+```bash
+sudo systemctl disable --now cloudnest.service
+sudo rm -f /etc/systemd/system/cloudnest.service
+sudo systemctl daemon-reload
+sudo rm -rf /opt/cloudnest /etc/cloudnest
+sudo userdel cloudnest
+```
+
+确认不再需要数据后，再删除 `/var/lib/cloudnest`。
 
 ## 10. 从源码构建发布包
 
